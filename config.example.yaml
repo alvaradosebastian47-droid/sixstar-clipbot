@@ -4,6 +4,7 @@
 timezone: America/Costa_Rica
 quiet_hours: [23, 7]          # entre 23:00 y 07:00 no se publica (se puede producir para las 07:00)
 interval_minutes: 10          # cada cuánto corre el radar
+translate_fallback: false     # true = si no hay clips en español, usa uno en inglés "traducido"
 report_hour: 22               # a esta hora llega el reporte diario por Telegram
 workdir: /opt/clipbot/work    # carpeta de trabajo (videos temporales)
 
@@ -50,8 +51,10 @@ accounts:
 limits:
   per_run_per_lang: 1         # clips por idioma por corrida (2 si hay un momento muy fuerte)
   youtube_per_day: 12         # tope diario por canal de YouTube
-  tiktok_per_day: 12          # tope diario por cuenta de TikTok (TikTok permite 15)
-  instagram_per_day: 12
+  tiktok_per_day: 2           # tope diario en TikTok (más que esto en una cuenta nueva la frena)
+  tiktok_min_minutes_between: 180   # horas mínimas entre posts de TikTok
+  instagram_per_day: 2
+  instagram_min_minutes_between: 180
   min_minutes_between_posts: 25
 
 # Streamers que el bot sigue. SOLO se usan estos (clips, picos de chat y grabación en vivo),

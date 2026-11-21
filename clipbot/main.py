@@ -182,8 +182,11 @@ def publish(cfg, lang, cand, res, dry):
                 db.event(day, lang, "fallo_publicacion")
                 links.append(f"YouTube falló: {e}")
     # TikTok permite 15 publicaciones al día por cuenta; se respeta un tope propio por debajo de eso
-    plats = [p for p in ("tiktok", "instagram") if acc.get(p)
-             and db.posts_today(lang, p, day) < L.get(p + "_per_day", 12)]
+    # TikTok/IG castigan a las cuentas que suben mucho y seguido: tope diario, horas mínimas entre posts
+    # y nunca clips "traducidos" (streamer en inglés en la cuenta en español)
+    plats = [p for p in ("tiktok", "instagram") if acc.get(p) and not cand.get("translated")
+             and db.posts_today(lang, p, day) < L.get(p + "_per_day", 2)
+             and time.time() - db.last_post_ts(lang, p) > L.get(p + "_min_minutes_between", 180) * 60]
     res["manual"] = not plats  # si no sale automático, el video llega por Telegram para subirlo a mano
     if plats and dry:
         links.append("+".join(plats) + "(dry)")
@@ -234,7 +237,7 @@ def run_once(cfg, dry=False):
     for lang in LANGS:
         cands = candidates(cfg, streams, clips, lang)
         translated = False
-        if not cands and lang == "es":
+        if not cands and lang == "es" and cfg.get("translate_fallback", False):
             cands = candidates(cfg, streams, clips, "en")[:2]
             translated = True
         made = 0
@@ -247,6 +250,7 @@ def run_once(cfg, dry=False):
             if not dry:
                 db.event(day, lang, "probado")
             try:
+                cand["translated"] = translated
                 res, v = produce(cfg, cand, lang, wd, translated, dry)
             except Exception:
                 log(traceback.format_exc()[-800:])
