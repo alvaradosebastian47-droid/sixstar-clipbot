@@ -109,6 +109,8 @@ REGLAS:
   stars = nivel de búsqueda policial (number 1-6); buttons = pasos/botones (items: 1-3 textos cortos);
   logo_gta5 / logo_gta6 = comparación con GTA 5 / GTA 6; pills = 1-3 datos cortos en tarjetas (items);
   map = ubicación en mapa ilustrativo (label = nombre del lugar). Textos de gráficos en MAYÚSCULAS, cortos.
+  En los textos de pantalla NO uses flechas ni símbolos especiales (↑ → ★ etc.): escribe con letras
+  ("ARRIBA, DERECHA, ABAJO"). En la voz, escribe los números grandes con letras si suenan mejor.
 - cta = pregunta final corta que invite a comentar y conecte con el inicio (loop).
 - green_words / red_words: 4-10 palabras clave de la narración (positivas en verde, negativas en rojo), tal cual se escriben.
 - yt_title: máx. 90 caracteres, gancho claro + 1-2 emojis, incluye "GTA 6". description: 2-3 líneas + fuentes (nombres).

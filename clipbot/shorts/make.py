@@ -56,6 +56,49 @@ def narration(spec, lang):
     return text, marks
 
 
+def trim_pauses(vpath, words, out):
+    """Recorta silencios largos de la voz (0,14 s entre palabras, 0,30 s antes de cada "Número") y
+    reajusta los tiempos de las palabras. Deja margen tras cada palabra para no comerse consonantes finales."""
+    cuts = []
+    for i in range(len(words) - 1):
+        a, b = words[i][1] + 0.06, words[i + 1][0] - 0.03
+        keep = 0.30 if words[i + 1][2].startswith(("Número", "Number")) else 0.14
+        if b - a > keep + 0.04:
+            cuts.append((a + keep / 2, b - keep / 2))
+    if not cuts:
+        return vpath, words
+
+    def mp(t):
+        s = 0.0
+        for a, b in cuts:
+            if t >= b: s += b - a
+            elif t > a: s += t - a
+        return t - s
+    sr = 44100
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", vpath, "-f", "f32le", "-ac", "1", "-ar", str(sr), "-"],
+                         capture_output=True, check=True).stdout
+    import numpy as np
+    import wave
+    v = np.frombuffer(raw, np.float32).astype(np.float64)
+    keepseg, prev, fade = [], 0.0, int(0.012 * sr)
+    for a, b in cuts:
+        keepseg.append((prev, a)); prev = b
+    keepseg.append((prev, len(v) / sr))
+    parts = []
+    for a, b in keepseg:
+        seg = v[int(a * sr):int(b * sr)].copy()
+        if len(seg) > 2 * fade:
+            seg[:fade] *= np.linspace(0, 1, fade); seg[-fade:] *= np.linspace(1, 0, fade)
+        parts.append(seg)
+    pcm = (np.clip(np.concatenate(parts), -1, 1) * 32767).astype(np.int16)
+    tmp = out + ".wav"
+    with wave.open(tmp, "wb") as w_:
+        w_.setnchannels(1); w_.setsampwidth(2); w_.setframerate(sr); w_.writeframes(pcm.tobytes())
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tmp, "-b:a", "192k", out], check=True)
+    os.remove(tmp)
+    return out, [(mp(s), mp(e), w, i0) for s, e, w, i0 in words]
+
+
 def timing(words, marks):
     """Pasa los offsets de carácter a segundos usando las palabras con su índice de carácter."""
     def t_start(off):
@@ -137,6 +180,7 @@ def make(cfg, lang, dry=False):
     vpath = os.path.join(wd, "voz.mp3")
     chars, st, en = voice.tts(keys["elevenlabs_api_key"], vid, text, vpath, lang, S.get("voice_speed", 1.07))
     words = voice.words(chars, st, en)
+    vpath, words = trim_pauses(vpath, words, os.path.join(wd, "voz_cortada.mp3"))
     tm = timing(words, marks)
     total = min(words[-1][1] + 0.9, 70.0)
     # 3) tomas

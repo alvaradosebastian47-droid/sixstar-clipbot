@@ -55,6 +55,7 @@ shorts:
   model: claude-opus-5-5        # investiga y escribe el guion
   vision_model: claude-opus-5-5 # revisa y etiqueta las tomas de gameplay
   voice_name: David             # voz de ElevenLabs ("David – Deep, Attractive, Mysterious")
+  voice_id: ""                  # ID de la voz (ElevenLabs → Voices → David → ⋯ → Copy voice ID)
   voice_speed: 1.07
   render_procs: 2
   telegram_video_langs: [es]    # te manda el video por Telegram (para TikTok) solo en estos idiomas
