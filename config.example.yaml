@@ -48,6 +48,17 @@ accounts:
     hashtags: "#gta6 #fyp #viral"
     disclaimer: "Fan page. Not affiliated with Rockstar Games."
 
+# Shorts de tips/trucos/datos de GTA 6 (formato "N cosas"), hechos y publicados solos
+shorts:
+  enabled: true
+  hours: {es: 12, en: 18}       # hora (Costa Rica) a la que se hace el de cada idioma
+  model: claude-opus-5-5        # investiga y escribe el guion
+  vision_model: claude-opus-5-5 # revisa y etiqueta las tomas de gameplay
+  voice_name: David             # voz de ElevenLabs ("David – Deep, Attractive, Mysterious")
+  voice_speed: 1.07
+  render_procs: 2
+  telegram_video_langs: [es]    # te manda el video por Telegram (para TikTok) solo en estos idiomas
+
 limits:
   per_run_per_lang: 1         # clips por idioma por corrida (2 si hay un momento muy fuerte)
   youtube_per_day: 12         # tope diario por canal de YouTube

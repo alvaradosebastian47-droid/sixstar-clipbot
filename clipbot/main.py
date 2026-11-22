@@ -265,6 +265,12 @@ def run_once(cfg, dry=False):
         rest = [x for l in LANGS for x in by[l] if x not in top]
         top += rest[:n - len(top)]
         live.sync(cfg["workdir"], top, cfg["live_capture"]["buffer_minutes"])
+        if (cfg.get("shorts") or {}).get("enabled"):
+            try:  # tomas de gameplay real para los Shorts de tips
+                from .shorts import library
+                library.capture_gameplay(cfg, cfg["workdir"], max_new=1)
+            except Exception as e:
+                log("biblioteca:", e)
     for lang in LANGS:
         cands = candidates(cfg, streams, clips, lang)
         translated = False
@@ -341,6 +347,11 @@ def main():
                 report.maybe_send(cfg)  # reporte diario por Telegram (corre también en horario de silencio)
             except Exception:
                 log("reporte:", traceback.format_exc()[-600:])
+            try:
+                from .shorts import make as shorts_make
+                shorts_make.maybe_run(cfg)  # Short de tips del día (ES y EN), en segundo plano
+            except Exception:
+                log("shorts:", traceback.format_exc()[-600:])
             try:
                 run_once(cfg, a.dry_run)
             except Exception:
