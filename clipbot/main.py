@@ -61,9 +61,12 @@ def candidates(cfg, streams, clips, lang):
         mv = R["min_velocity"][lang] if isinstance(R["min_velocity"], dict) else R["min_velocity"]
         if who in block or who == last or c["velocity"] < mv or db.is_used(key, lang):
             continue
+        mts = _iso_ts(c.get("createdAt"))
+        if db.moment_near(who, mts):
+            continue
         boost = 1.0 if c["age_h"] <= R["max_clip_age_hours"] else 0.4
         out.append({"kind": "clip", "key": key, "creator": who, "name": c["broadcaster"]["displayName"],
-                    "platform": plat, "score": c["velocity"] * boost, "clip": c,
+                    "platform": plat, "score": c["velocity"] * boost, "clip": c, "moment_ts": mts,
                     "context": f"Clip de {PLAT[plat][0]} '{c['title']}' "
                     f"con {c['viewCount']} vistas en {c['age_h']} h"})
     # B) picos de chat en los streams más grandes de ese idioma
@@ -82,15 +85,43 @@ def candidates(cfg, streams, clips, lang):
             continue
         for p in peaks:
             key = f"vod:{p['vod']}:{p['t'] // 45}"
-            if db.is_used(key, lang):
+            mts = (_iso_ts(p.get("vod_created")) or 0) + p["t"] if p.get("vod_created") else None
+            if db.is_used(key, lang) or db.moment_near(who, mts):
                 continue
             out.append({"kind": "peak", "key": key, "creator": who, "name": s["broadcaster"]["displayName"],
-                        "platform": plat, "rec": rec_key(s), "score": p["x"] * 800, "peak": p,
+                        "platform": plat, "rec": rec_key(s), "score": p["x"] * 800, "peak": p, "moment_ts": mts,
                         "stream_title": s["title"],
                         "context": f"Pico de chat x{p['x']} hace {p['min_ago']} min en el stream "
                         f"'{s['title']}'. Chat: {' | '.join(p['msgs'][:6])}"})
     out.sort(key=lambda x: -x["score"])
     return out
+
+
+def _iso_ts(s):
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00").replace(" ", "T")).timestamp()
+    except Exception:
+        return None
+
+
+STOP = set("en de la el y a que se un una con gta the in and to of his her he lo los las le por su al del".split())
+
+
+def _words(t):
+    import re
+    return {w for w in re.findall(r"[a-záéíóúñü0-9]+", (t or "").lower()) if w not in STOP and len(w) > 2}
+
+
+def looks_repeated(creator, lang, title):
+    """¿Este título se parece mucho a algo que ya publicamos de este streamer en las últimas 48 h?"""
+    me = creator.lower()
+    drop = lambda ws: {w for w in ws if not (w in me or me in w)}  # "auron" / "auronplay" no cuentan
+    a = drop(_words(title))
+    for t in db.recent_titles(creator, lang):
+        b = drop(_words(t))
+        if a and b and len(a & b) / min(len(a), len(b)) >= 0.5:
+            return t
+    return None
 
 
 # ---------------------------------------------------------------- producción
@@ -244,6 +275,8 @@ def run_once(cfg, dry=False):
         for cand in cands[:4]:
             if made >= cfg["limits"]["per_run_per_lang"]:
                 break
+            if db.moment_near(cand["creator"], cand.get("moment_ts")):
+                continue  # otro clip/pico del mismo momento ya se procesó en esta corrida
             wd = os.path.join(cfg["workdir"], f"{t:%Y%m%d-%H%M}-{lang}-{cand['creator']}")
             log(lang, "probando", cand["kind"], cand["creator"], round(cand["score"]))
             day = t.strftime("%Y-%m-%d")
@@ -256,12 +289,20 @@ def run_once(cfg, dry=False):
                 log(traceback.format_exc()[-800:])
                 if not dry:
                     db.mark_used(cand["key"], lang, cand["creator"])
+                    db.add_moment(cand["creator"], cand.get("moment_ts"))
                     db.event(day, lang, "error")
                 continue
             if not dry:  # una prueba no debe "gastar" momentos que luego se publicarían
                 db.mark_used(cand["key"], lang, cand["creator"])
+                db.add_moment(cand["creator"], cand.get("moment_ts"))
             if not res:
                 log("descartado:", v.get("reason"))
+                if not dry:
+                    db.event(day, lang, "descartado")
+                continue
+            rep = looks_repeated(cand["creator"], lang, res["verdict"].get("title_" + lang))
+            if rep:
+                log("repetido, no se publica. Ya estaba:", rep[:80])
                 if not dry:
                     db.event(day, lang, "descartado")
                 continue

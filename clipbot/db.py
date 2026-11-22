@@ -18,7 +18,30 @@ def conn():
     c.execute("""create table if not exists stats(
         day text, lang text, subs integer, views integer, videos integer, primary key(day, lang))""")
     c.execute("""create table if not exists meta(k text primary key, v text)""")
+    c.execute("""create table if not exists moments(creator text, ts real, used real)""")
     return c
+
+
+# ---- repetidos: el mismo momento puede llegar como varios clips distintos o como pico de chat
+def moment_near(creator, ts, window=180):
+    """¿Ya se usó un momento de este streamer a menos de `window` segundos de `ts` (hora real)?"""
+    if not ts:
+        return False
+    with conn() as c:
+        return c.execute("select 1 from moments where creator=? and abs(ts-?)<?",
+                         (creator.lower(), ts, window)).fetchone() is not None
+
+
+def add_moment(creator, ts):
+    if ts:
+        with conn() as c:
+            c.execute("insert into moments values(?,?,?)", (creator.lower(), ts, time.time()))
+
+
+def recent_titles(creator, lang, hours=48):
+    with conn() as c:
+        return [r[0] for r in c.execute("select title from posts where creator=? and lang=? and ts>?",
+                                        (creator.lower(), lang, time.time() - hours * 3600))]
 
 
 # ---- reporte: eventos del día, fotos diarias de los canales y estado
