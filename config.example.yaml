@@ -76,6 +76,7 @@ creators_kick:
 blocklist_creators: []        # creadores con takedown
 
 keys:
+  elevenlabs_api_key: ""      # ElevenLabs → Profile → API Keys (voz de los Shorts de tips)
   anthropic_api_key: ""
   uploadpost_api_key: ""
   telegram_bot_token: ""
