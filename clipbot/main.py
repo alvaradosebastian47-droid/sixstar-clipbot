@@ -269,8 +269,10 @@ def run_once(cfg, dry=False):
             tag = "ES traducido" if translated else lang.upper()
             msg = (f"🎬 {tag} · {cand['name']}\n{res['verdict']['title_' + lang]}\n"
                    f"Fuente: {cand['context'][:160]}\n" + "\n".join(links) +
-                   ("\n\n📲 Para TikTok (copia el caption):\n" + caption if res.get("manual") else ""))
+                   ("\n\n📲 Para TikTok: el caption llega en el siguiente mensaje" if res.get("manual") else ""))
             notify.send(cfg, msg, res["video"] if res.get("manual") else None)
+            if res.get("manual"):
+                notify.send(cfg, caption)  # solo el caption, para copiarlo entero con un toque
             made += 1
     # limpia carpetas de trabajo de más de 1 día
     for d in os.listdir(cfg["workdir"]):
