@@ -65,7 +65,8 @@ def _vision(cfg, imgs, gameplay=True):
     rule = ("Es un recorte vertical de un stream de GTA 6. Debe ser gameplay limpio: SIN cámara/cara del "
             "streamer, SIN chat, alertas, donaciones, logos o textos del stream, SIN menús, pantallas de carga, "
             "mapa del menú, pausa o negro. SIN desnudos, ropa interior/strip club, contenido sexual ni gore "
-            "(YouTube lo castiga). El HUD normal del juego (minimapa, dinero) se permite."
+            "(YouTube lo castiga). SIN subtítulos de diálogo ni instrucciones del juego en pantalla "
+            "(ej. 'Get in a vehicle'). El HUD normal del juego (minimapa, dinero) se permite."
             if gameplay else "Es una toma de un tráiler oficial de GTA 6 (o GTA 5 si se ve más vieja).")
     content.append({"type": "text", "text": (
         f"{rule}\nResponde SOLO JSON: {{\"clean\": true|false, \"why\": \"...\", \"tags\": [...]}}. "

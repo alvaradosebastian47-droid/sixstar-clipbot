@@ -356,7 +356,7 @@ def draw_graphic(t, img, a, b, sec):
     elif kd == "map":
         if MAP is None:
             MAP = map_illustration(600, 700)
-        s_ = 0.85 + 0.15 * min(1.05, k); mw, mh = int(600 * s_), int(700 * s_); cy = 560
+        s_ = 0.85 + 0.15 * min(1.05, k); mw, mh = int(560 * s_), int(620 * s_); cy = 720  # debajo del título y el emoji
         m = MAP.resize((mw, mh)); md = ImageDraw.Draw(m)
         px, py = mw * 0.58, mh * 0.5; pr = 22 + 10 * (0.5 + 0.5 * math.sin(t * 8))
         md.ellipse([px - pr * 2, py - pr * 2, px + pr * 2, py + pr * 2], fill=(60, 140, 255, 90))
