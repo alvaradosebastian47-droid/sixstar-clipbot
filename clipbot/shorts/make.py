@@ -256,14 +256,18 @@ def maybe_run(cfg, quiet=False):
     lock = os.path.join(cfg["workdir"], "short.lock")
     if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < 3 * 3600:
         return  # hay uno haciéndose
-    for lang, hour in (S.get("hours") or {"es": 12, "en": 18}).items():
-        st = db.meta_get(f"short_{lang}_{day}") or ""
+    # cada idioma puede tener una hora o una lista de horas (varios Shorts al día)
+    slots = [(lang, h) for lang, hs in (S.get("hours") or {"es": 12, "en": 18}).items()
+             for h in (hs if isinstance(hs, list) else [hs])]
+    for lang, hour in slots:
+        st = db.meta_get(f"short_{lang}_{day}_{hour}") or ""
         if t.hour < int(hour) or st.startswith("ok") or st.count("fail") >= 2:
             continue
         with open(lock, "w") as f:
             f.write(lang)
         with open(os.path.join(cfg["workdir"], f"short-{lang}.log"), "a") as out:
-            _CHILDREN.append(subprocess.Popen([sys.executable, "-m", "clipbot.shorts.make", lang, "--bg"],
+            _CHILDREN.append(subprocess.Popen([sys.executable, "-m", "clipbot.shorts.make", lang, "--bg",
+                                               "--slot", str(hour)],
                                               cwd=C.ROOT, stdout=out, stderr=subprocess.STDOUT,
                                               start_new_session=True))
         log("lanzado", lang)
@@ -280,6 +284,8 @@ if __name__ == "__main__":
     dry = "--dry-run" in sys.argv
     cfg = C.load()
     day = C.now(cfg).strftime("%Y-%m-%d")
+    if "--slot" in sys.argv:
+        day = day + "_" + sys.argv[sys.argv.index("--slot") + 1]
     lock = os.path.join(cfg["workdir"], "short.lock")
     try:
         make(cfg, lang, dry)
