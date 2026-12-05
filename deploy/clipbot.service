@@ -9,6 +9,7 @@ ExecStart=/opt/clipbot/.venv/bin/python -m clipbot.main --loop
 Environment=PATH=/opt/clipbot/.venv/bin:/usr/local/bin:/usr/bin:/bin
 Restart=always
 RestartSec=30
+LimitNOFILE=65536
 
 [Install]
 WantedBy=multi-user.target

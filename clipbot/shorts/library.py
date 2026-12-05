@@ -17,7 +17,7 @@ import time
 import anthropic
 
 from .. import media
-from ..db import DB
+from ..db import DB, open_db
 
 KIT = os.environ.get("SHORTS_KIT", "/opt/shorts_kit/kit")
 LIB = os.environ.get("SHORTS_LIB", "/opt/clipbot/shorts_lib")
@@ -32,10 +32,8 @@ BAD_TRAILER = {"s000", "s020", "s021", "s046", "s051", "s069", "s073", "s074", "
 
 
 def conn():
-    c = sqlite3.connect(DB)
-    c.execute("""create table if not exists footage(id text primary key, path text, source text, tags text,
+    return open_db("""create table if not exists footage(id text primary key, path text, source text, tags text,
                  dur real, ts real, uses integer default 0, last_used real default 0)""")
-    return c
 
 
 def _probe_dur(p):

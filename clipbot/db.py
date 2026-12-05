@@ -2,24 +2,44 @@
 import os
 import sqlite3
 import time
+from contextlib import contextmanager
 from .config import ROOT
 
 DB = os.environ.get("CLIPBOT_DB", os.path.join(ROOT, "clipbot.db"))
 
 
-def conn():
-    c = sqlite3.connect(DB)
-    c.execute("""create table if not exists used(
-        key text, lang text, creator text, ts real, primary key(key, lang))""")
-    c.execute("""create table if not exists posts(
+@contextmanager
+def open_db(*ddl):
+    """Abre la base, crea tablas si faltan, confirma al salir y SIEMPRE cierra la conexión.
+    (sqlite3: `with conexión` solo confirma, no cierra; sin cerrar se acumulan archivos abiertos hasta
+    que el proceso se traba con "Too many open files".)"""
+    c = sqlite3.connect(DB, timeout=30)
+    try:
+        for q in ddl:
+            c.execute(q)
+        with c:
+            yield c
+    finally:
+        c.close()
+
+
+_DDL = (
+    """create table if not exists used(
+        key text, lang text, creator text, ts real, primary key(key, lang))""",
+    """create table if not exists posts(
         id integer primary key, lang text, platform text, creator text, title text,
-        url text, source text, ts real, day text)""")
-    c.execute("""create table if not exists events(day text, lang text, kind text, ts real)""")
-    c.execute("""create table if not exists stats(
-        day text, lang text, subs integer, views integer, videos integer, primary key(day, lang))""")
-    c.execute("""create table if not exists meta(k text primary key, v text)""")
-    c.execute("""create table if not exists moments(creator text, ts real, used real)""")
-    return c
+        url text, source text, ts real, day text)""",
+    """create table if not exists events(day text, lang text, kind text, ts real)""",
+    """create table if not exists stats(
+        day text, lang text, subs integer, views integer, videos integer, primary key(day, lang))""",
+    """create table if not exists meta(k text primary key, v text)""",
+    """create table if not exists moments(creator text, ts real, used real)""",
+)
+
+
+def conn():
+    return open_db(*_DDL)
+
 
 
 # ---- repetidos: el mismo momento puede llegar como varios clips distintos o como pico de chat

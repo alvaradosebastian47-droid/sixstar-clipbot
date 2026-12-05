@@ -12,7 +12,7 @@ import time
 import traceback
 
 from .. import config as C, db, notify
-from ..db import DB
+from ..db import DB, open_db
 from ..publish import youtube, uploadpost
 from . import library, voice, writer
 
@@ -26,9 +26,7 @@ def log(*a):
 
 
 def conn():
-    c = sqlite3.connect(DB)
-    c.execute("create table if not exists shorts(lang text, topic text, title text, url text, ts real, day text)")
-    return c
+    return open_db("create table if not exists shorts(lang text, topic text, title text, url text, ts real, day text)")
 
 
 def recent_topics(days=45):
@@ -244,9 +242,13 @@ def make(cfg, lang, dry=False):
     return video, links
 
 
+_CHILDREN = []
+
+
 def maybe_run(cfg, quiet=False):
     """Lanza (en segundo plano) el Short del día de cada idioma a su hora. Lo llama el ciclo del bot."""
     S = cfg.get("shorts", {})
+    _CHILDREN[:] = [p for p in _CHILDREN if p.poll() is None]  # recoge los que ya terminaron (sin zombies)
     if not S.get("enabled"):
         return
     t = C.now(cfg)
@@ -258,10 +260,12 @@ def maybe_run(cfg, quiet=False):
         st = db.meta_get(f"short_{lang}_{day}") or ""
         if t.hour < int(hour) or st.startswith("ok") or st.count("fail") >= 2:
             continue
-        open(lock, "w").write(lang)
-        subprocess.Popen([sys.executable, "-m", "clipbot.shorts.make", lang, "--bg"], cwd=C.ROOT,
-                         stdout=open(os.path.join(cfg["workdir"], f"short-{lang}.log"), "a"),
-                         stderr=subprocess.STDOUT, start_new_session=True)
+        with open(lock, "w") as f:
+            f.write(lang)
+        with open(os.path.join(cfg["workdir"], f"short-{lang}.log"), "a") as out:
+            _CHILDREN.append(subprocess.Popen([sys.executable, "-m", "clipbot.shorts.make", lang, "--bg"],
+                                              cwd=C.ROOT, stdout=out, stderr=subprocess.STDOUT,
+                                              start_new_session=True))
         log("lanzado", lang)
         return
 
