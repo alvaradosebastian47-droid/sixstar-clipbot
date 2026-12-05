@@ -5,6 +5,7 @@ python -m clipbot.shorts.make en
 """
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -265,12 +266,19 @@ def maybe_run(cfg, quiet=False):
             continue
         with open(lock, "w") as f:
             f.write(lang)
-        with open(os.path.join(cfg["workdir"], f"short-{lang}.log"), "a") as out:
-            _CHILDREN.append(subprocess.Popen([sys.executable, "-m", "clipbot.shorts.make", lang, "--bg",
-                                               "--slot", str(hour)],
-                                              cwd=C.ROOT, stdout=out, stderr=subprocess.STDOUT,
-                                              start_new_session=True))
-        log("lanzado", lang)
+        cmd = [sys.executable, "-m", "clipbot.shorts.make", lang, "--bg", "--slot", str(hour)]
+        logf = os.path.join(os.path.abspath(cfg["workdir"]), f"short-{lang}.log")
+        if shutil.which("systemd-run"):
+            # unidad aparte: reiniciar el servicio del bot ya no corta un Short a medio render
+            subprocess.run(["systemd-run", "--quiet", "--collect", f"--unit=clipbot-short-{lang}-{day}-{hour}",
+                            f"--working-directory={C.ROOT}", f"--property=StandardOutput=append:{logf}",
+                            f"--property=StandardError=append:{logf}", "--property=LimitNOFILE=65536"] + cmd,
+                           check=True, timeout=60)
+        else:
+            with open(logf, "a") as out:
+                _CHILDREN.append(subprocess.Popen(cmd, cwd=C.ROOT, stdout=out, stderr=subprocess.STDOUT,
+                                                  start_new_session=True))
+        log("lanzado", lang, hour)
         return
 
 
