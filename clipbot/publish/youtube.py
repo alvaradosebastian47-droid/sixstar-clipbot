@@ -13,7 +13,14 @@ def _client(k):
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 
+def _clean(s, limit):
+    """YouTube rechaza '<' y '>' en título/descripción ("invalidDescription") y textos demasiado largos."""
+    return (s or "").replace("<", "‹").replace(">", "›").strip()[:limit]
+
+
 def upload(keys, path, title, description, tags, thumb=None, first_comment=None, lang="es"):
+    title, description = _clean(title, 100), _clean(description, 4800)
+    tags = [_clean(t, 30) for t in tags if t]
     yt = _client(keys)
     body = {"snippet": {"title": title[:100], "description": description, "tags": tags, "categoryId": "20",
                         "defaultLanguage": lang, "defaultAudioLanguage": lang},
