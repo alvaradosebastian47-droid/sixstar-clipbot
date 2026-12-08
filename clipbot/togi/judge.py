@@ -24,18 +24,22 @@ Judge it with these rules:
    or is the topic.
 4. Score 0 if: nudity, slurs, minors in risky situations, another creator's podcast/show (Caleb Hammer, Iced Coffee Hour,
    Bradley Martyn, etc.), an ad read/sponsor segment, or a black/loading screen.
-5. Must actually be TOGI's content (his vlog/stream), with TOGI or his crew on camera for most of it.
+5. What explodes on TOGI edit pages (score these higher): Leii (his best friend), wholesome moments and gifts,
+   and strong one-liners about mindset, discipline, money or success that work as a quote. TOGI talking to camera
+   or to someone, in one continuous take, is the ideal shape (the clip is 10-17 s of him talking).
+6. Must actually be TOGI's content (his vlog/stream), with TOGI or his crew on camera for most of it.
 
 Write (US English, natural, lowercase except names, no clickbait lies, 0-2 emojis):
 - title: WHO + WHAT HAPPENED, max 90 chars (e.g. "togi bets his car on one spin of roulette 😳"). Never reveal the
   ending in the title.
 - question: short first-comment question that invites replies.
+- post_text: the TikTok/IG caption, a short punchy phrase (3-8 words, lowercase, may quote his line), no hashtags.
 - caption: on-screen hook text shown on top of the video, 3-10 words, lowercase, TikTok-edit style, sets up the
   moment without spoiling it (e.g. "togi when the car dealer laughed at him", "pov: you bet your car on black").
 
 Reply ONLY with JSON:
 {{"score": 0-10, "reason": "max 25 words", "category": one of {cats}, "casino_visible": true|false,
- "hook_start": 0-6, "title": "...", "question": "...", "caption": "..."}}"""
+ "hook_start": 0-6, "title": "...", "question": "...", "post_text": "...", "caption": "..."}}"""
 
 
 def judge(cfg, frames, transcript, context):

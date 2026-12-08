@@ -150,7 +150,7 @@ def subs_ass(wav, lang, accent, out, size=100, margin_v=560):
     return out, " ".join(w.word.strip() for w in words)
 
 
-def overlay_png(cfg, out):
+def overlay_png(cfg, out, W=W, H=H):
     """Marca discreta arriba a la derecha (logo redondo opcional + @ de la cuenta)."""
     from PIL import Image, ImageDraw, ImageFont, ImageChops
     b = cfg.get("brand") or {}
@@ -159,7 +159,7 @@ def overlay_png(cfg, out):
     f = ImageFont.truetype(os.path.join(ASSETS, "fonts", "Montserrat-ExtraBold.ttf"), 30)
     d = ImageDraw.Draw(ov)
     tw = d.textlength(text, font=f) if text else 0
-    x_right, y = W - 48, 300
+    x_right, y = W - 48, (300 if H > W * 1.3 else 36)
     logo = b.get("logo")
     if logo and not os.path.isabs(logo):
         logo = os.path.join(os.path.dirname(ASSETS), logo)
@@ -182,13 +182,107 @@ def overlay_png(cfg, out):
     return out
 
 
+BAD_WORDS = ("fuck", "shit", "bitch", "nigga", "nigger", "cunt", "dick", "pussy", "fag", "retard", "whore", "slut")
+
+
+def censor(word):
+    """F*** / SH*T: primera letra visible y el resto con asteriscos (se conserva la puntuación)."""
+    low = word.lower()
+    for b in BAD_WORDS:
+        i = low.find(b)
+        if i >= 0:
+            return word[:i + 1] + "*" * (len(b) - 1) + word[i + len(b):]
+    return word
+
+
+def _grad_text(text, W, size=86, top=(47, 123, 255), bottom=(255, 255, 255), stroke=7):
+    """Imagen RGBA del texto en negrita con relleno degradado vertical (azul arriba, blanco abajo) y borde negro."""
+    from PIL import Image, ImageDraw, ImageFont
+    f = ImageFont.truetype(os.path.join(ASSETS, "fonts", "Montserrat-ExtraBold.ttf"), size)
+    while f.getlength(text) > W - 120 and size > 40:
+        size -= 4
+        f = ImageFont.truetype(os.path.join(ASSETS, "fonts", "Montserrat-ExtraBold.ttf"), size)
+    tw, th = int(f.getlength(text)) + 4 * stroke, int(size * 1.4) + 2 * stroke
+    mask = Image.new("L", (tw, th), 0)
+    ImageDraw.Draw(mask).text((2 * stroke, stroke), text, font=f, fill=255)
+    outline = Image.new("L", (tw, th), 0)
+    ImageDraw.Draw(outline).text((2 * stroke, stroke), text, font=f, fill=255, stroke_width=stroke, stroke_fill=255)
+    bbox = mask.getbbox() or (0, 0, tw, th)
+    grad = Image.new("RGBA", (tw, th))
+    y0, y1 = bbox[1], max(bbox[1] + 1, bbox[3])
+    px = []
+    for y in range(th):
+        k = min(1.0, max(0.0, (y - y0) / (y1 - y0)))
+        px.append(tuple(int(top[i] + (bottom[i] - top[i]) * k) for i in range(3)) + (255,))
+    for y, col in enumerate(px):
+        grad.paste(col, (0, y, tw, y + 1))
+    out = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    out.paste((0, 0, 0, 255), (0, 0, tw, th), outline)
+    out.paste(grad, (0, 0), mask)
+    return out
+
+
+def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2):
+    """Subtítulos palabra por palabra estilo edits de TOGI: centro, MAYÚSCULAS, degradado azul->blanco, sin caja,
+    groserías censuradas. Se arma un video con transparencia (una imagen por grupo de palabras)."""
+    from PIL import Image
+    from faster_whisper import WhisperModel
+    wm = WhisperModel("small", device=os.environ.get("CLIPBOT_WHISPER_DEVICE", "cpu"), compute_type="int8")
+    sg, _ = wm.transcribe(wav, language=lang, word_timestamps=True, vad_filter=True)
+    words = [w for s in sg for w in (s.words or []) if w.word.strip()]
+    d = os.path.dirname(out_mov)
+    sd = os.path.join(d, "subs_png")
+    os.makedirs(sd, exist_ok=True)
+    blank = os.path.join(sd, "blank.png")
+    Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(blank)
+    # grupos de 1-2 palabras; una pausa corta el grupo
+    groups, i = [], 0
+    while i < len(words):
+        g = words[i:i + max_words]
+        for k in range(1, len(g)):
+            if g[k].start - g[k - 1].end > 0.35:
+                g = g[:k]
+                break
+        groups.append(g)
+        i += len(g)
+    lines, t = [], 0.0
+    for n, g in enumerate(groups):
+        st = max(t, g[0].start)
+        en = groups[n + 1][0].start if n + 1 < len(groups) and groups[n + 1][0].start - g[-1].end < 0.6 \
+            else g[-1].end + 0.2
+        en = min(en, dur)
+        if en - st < 0.04:
+            continue
+        if st > t:
+            lines += [f"file '{blank}'", f"duration {st - t:.3f}"]
+        txt = " ".join(censor(re.sub(r"[^\w'*!?.,$%-]", "", w.word.strip())).upper() for w in g).strip()
+        im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        if txt:
+            ti = _grad_text(txt, W)
+            im.alpha_composite(ti, ((W - ti.width) // 2, int(H * center_y - ti.height / 2)))
+        p = os.path.join(sd, f"s{n:03d}.png")
+        im.save(p)
+        lines += [f"file '{p}'", f"duration {en - st:.3f}"]
+        t = en
+    if t < dur:
+        lines += [f"file '{blank}'", f"duration {dur - t:.3f}"]
+    lines.append(f"file '{blank}'")
+    lst = os.path.join(d, "subs.ffconcat")
+    with open(lst, "w") as f:
+        f.write("ffconcat version 1.0\n" + "\n".join(lines) + "\n")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-r", str(fps),
+                    "-t", f"{dur:.3f}", "-c:v", "png", "-pix_fmt", "rgba", out_mov], check=True, timeout=900)
+    return out_mov
+
+
 def render(c):
+    W, H = c.get("size") or (1080, 1920)
     o, src, ss = c["dir"], c["src"], float(c["ss"])
     dur = round(float(c["to"]) - ss, 3)
     info = media.probe(src)
     sw, sh = info["w"], info["h"]
     # franja 9:16 de la altura completa (si la fuente ya es vertical, se usa tal cual)
-    crop_w = min(sw, int(sh * 9 / 16)) // 2 * 2
+    crop_w = min(sw, int(sh * W / H)) // 2 * 2
     crop_h = sh // 2 * 2
     if crop_w < sw:
         tr = track_face(src, info, ss, ss + dur)
@@ -200,9 +294,15 @@ def render(c):
         json.dump(keys, f)
     fps = min(60, round(info["fps"])) or 30
     accent = tuple(c.get("accent", [255, 200, 0]))
-    ovp = overlay_png(c, os.path.join(o, "ov_togi.png"))
-    subf = ""
-    if c.get("subs", True):
+    ovp = overlay_png(c, os.path.join(o, "ov_togi.png"), W, H)
+    subf, extra_in, subov = "", [], ""
+    if c.get("subs", True) and c.get("subs_style") == "gradient":
+        wav = os.path.join(o, "sub.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-t", str(dur), "-i", src, "-ac", "1",
+                        "-ar", "16000", wav], check=True)
+        mov = subs_gradient(wav, c.get("lang", "en"), os.path.join(o, "subs.mov"), W, H, fps, dur)
+        extra_in, subov = ["-i", mov], "[vs];[vs][2:v]overlay=0:0:eof_action=pass"
+    elif c.get("subs", True):
         wav = os.path.join(o, "sub.wav")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-t", str(dur), "-i", src, "-ac", "1",
                         "-ar", "16000", wav], check=True)
@@ -218,11 +318,11 @@ def render(c):
           f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
     fc = (f"[0:v]setpts=PTS-STARTPTS,fps={fps},crop={crop_w}:{crop_h}:'{xexpr}':{(sh - crop_h) // 2},"
           f"scale={W}:{H}:flags=lanczos,unsharp=5:5:0.4:5:5:0.0,setsar=1[v0];"
-          f"[v0][1:v]overlay=0:0{subf},format=yuv420p[vout];"
+          f"[v0][1:v]overlay=0:0{subf}{subov},format=yuv420p[vout];"
           f"[0:a]asetpts=PTS-STARTPTS,{ln},aresample=48000,aformat=channel_layouts=stereo[aout]")
     out = os.path.join(o, c.get("out", "clip_togi.mp4"))
     cmd = ["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-t", str(dur), "-i", src, "-loop", "1", "-i", ovp,
-           "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]", "-t", str(dur), "-r", str(fps),
+           *extra_in, "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]", "-t", str(dur), "-r", str(fps),
            "-c:v", "libx264", "-profile:v", "high", "-preset", c.get("preset", "medium"), "-crf", str(c.get("crf", 16)),
            "-maxrate", "20M", "-bufsize", "40M", "-color_primaries", "bt709", "-color_trc", "bt709",
            "-colorspace", "bt709", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",

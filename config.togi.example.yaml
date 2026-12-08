@@ -21,6 +21,10 @@ brand:
   hashtags: "#togi #shanestoffer #togiverse"
   disclaimer: "Clips of TOGI (Shane Stoffer). Subscribe to TOGI: youtube.com/@ShaneStoffer"
   tags: [TOGI, Shane Stoffer, TOGI clips, Togiverse]
+  # TikTok/IG: "frase corta 😭🙏🏼 @TOGI #togi ..." (como @clipsoftogurt)
+  post_emojis: "😭🙏🏼"
+  social_tag: "@TOGI"                   # PENDIENTE confirmar: en TikTok es @lifeofstogie, en IG @stoffer__
+  social_hashtags: "#togi #funny #mindset #mentality #edit"
 
 platforms:
   youtube: true
@@ -77,12 +81,18 @@ keys:
 # Si no hay canciones o falla, sale el clip simple.
 edit:
   enabled: true
+  aspect: "1:1"                        # 1080x1080 como @clipsoftogurt ("9:16" o "4:5" también sirven)
   music_dir: /opt/clipbot/music_togi   # mp3/m4a/wav. BPM y drop se detectan solos
   tracks: []                           # opcional, para fijar a mano: - {file: cancion.mp3, bpm: 126, drop: 37.78}
-  max_talk_seconds: 35
-  subs: false                          # subtítulos palabra por palabra en la parte hablada
-  cuts: 10                             # momentos distintos que se bajan para el montaje
-  montage_beats: 16                    # largo del montaje (16 beats a 126 BPM = 7,6 s)
-  beat_pattern: [1, 1, 2, 1, 1, 2, 2, 1, 1, 2]
+  min_talk_seconds: 10                 # TOGI hablando en una sola toma, sin cortes
+  max_talk_seconds: 17
+  subs: true                           # palabra por palabra solo en la parte hablada (el montaje va limpio)
+  subs_style: gradient                 # centro, MAYÚSCULAS, degradado azul->blanco, sin caja, groserías censuradas
+  top_caption: false                   # frase fija arriba (las páginas que funcionan no la usan)
+  cuts: 8                              # momentos distintos que se bajan para el montaje
+  montage_seconds: 6                   # montaje de 5-7 s
+  beat_pattern: [2, 3, 2, 3, 2, 3]     # beats por corte (2-3 beats = 1-1,5 s a ~120 BPM)
+  end_card: true                       # tarjeta TOGIVERSE al final
+  end_card_seconds: 0.8
   music_under_db: -10                  # música bajo la voz
   music_drop_db: 3                     # música en el drop

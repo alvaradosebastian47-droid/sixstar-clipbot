@@ -133,8 +133,12 @@ def pending_count(plat):
 def produce(cfg, cand, wd, dry):
     src, peak_t = sources.fetch(cfg, cand, wd)
     k = cfg["clip"]
+    e = cfg.get("edit") or {}
+    use_edit = bool(e.get("enabled") and cand["kind"] == "heatmap" and cand.get("heatmap"))
+    lo, hi = (e.get("min_talk_seconds", 10), e.get("max_talk_seconds", 17)) if use_edit \
+        else (k["min_seconds"], k["max_seconds"])
     ss, to, transcript = media.speech_bounds(src, peak_t, before=tuple(k["before"]), after=tuple(k["after"]),
-                                             lang="en", min_len=k["min_seconds"], max_len=k["max_seconds"])
+                                             lang="en", min_len=lo, max_len=hi)
     shots = media.frames(src, [ss + 0.5, ss + (to - ss) * 0.4, max(ss, peak_t), max(ss, to - 1)],
                          os.path.join(wd, "fr"))
     if dry and not cfg["keys"].get("anthropic_api_key"):
@@ -145,15 +149,13 @@ def produce(cfg, cand, wd, dry):
         v = J.judge(cfg, shots, transcript, cand["context"])
     if v.get("score", 0) < cfg["judge"]["min_score"]:
         return None, v
-    if v["hook_start"] and to - (ss + v["hook_start"]) >= k["min_seconds"] * 0.8:
+    if v["hook_start"] and to - (ss + v["hook_start"]) >= lo * 0.8:
         ss = round(ss + v["hook_start"], 2)
     plats = targets(cfg, cand, v)
-    e = cfg.get("edit") or {}
-    use_edit = e.get("enabled") and cand["kind"] == "heatmap" and cand.get("heatmap")
-    if use_edit and to - ss > e.get("max_talk_seconds", 35):
-        to = round(ss + e.get("max_talk_seconds", 35), 2)  # (el corte fino lo da la pausa más cercana abajo)
     rc = {"dir": wd, "src": src, "ss": ss, "to": to, "accent": cfg["brand"]["accent"], "brand": cfg["brand"],
-          "subs": (e.get("subs", False) if use_edit else cfg["clip"].get("subs", True)), "lang": "en",
+          "subs": (e.get("subs", True) if use_edit else cfg["clip"].get("subs", True)), "lang": "en",
+          "subs_style": e.get("subs_style", "gradient") if use_edit else "ass",
+          "size": edit.size_of(cfg) if use_edit else (1080, 1920),
           "out": "talk.mp4" if use_edit else "clip_togi.mp4"}
     out = render.render(rc)
     if use_edit:
@@ -218,8 +220,10 @@ def texts(cfg, cand, v):
     else:
         src = "From TOGI's live stream."
     desc = f"{title}\n\n{src}\n{b.get('disclaimer', '')}\n\n{b.get('hashtags', '')}".strip()
-    caption = f"{title}\n{b.get('hashtags', '')}".strip()
-    return title, desc, caption
+    # TikTok/IG: frase corta + emojis + tag de TOGI + hashtags (formato de las páginas de edits que funcionan)
+    caption = f"{v.get('post_text') or title} {b.get('post_emojis', '')} {b.get('social_tag', '')}\n" \
+              f"{b.get('social_hashtags') or b.get('hashtags', '')}"
+    return title, desc, "\n".join(" ".join(ln.split()) for ln in caption.splitlines()).strip()
 
 
 def run_once(cfg, dry=False):

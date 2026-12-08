@@ -24,6 +24,11 @@ from ..config import ASSETS
 from ..db import open_db
 
 W, H = 1080, 1920
+SIZES = {"1:1": (1080, 1080), "9:16": (1080, 1920), "4:5": (1080, 1350)}
+
+
+def size_of(cfg):
+    return SIZES.get(str((cfg.get("edit") or {}).get("aspect", "1:1")), (1080, 1080))
 MFONT = os.path.join(ASSETS, "fonts", "Montserrat-ExtraBold.ttf")
 
 
@@ -140,10 +145,11 @@ def face_crop_x(path, t, info, crop_w):
     return int(min(max(0, cx - crop_w / 2), info["w"] - crop_w))
 
 
-def cut_clip(src, ss, dur, out, fps, flash=False, zoom=0.05):
-    """Un corte 9:16 de `dur` s desde `ss` (encuadre fijo en la cara, zoom leve hacia adentro)."""
+def cut_clip(src, ss, dur, out, fps, flash=False, zoom=0.05, size=(W, H)):
+    """Un corte de `dur` s desde `ss` (encuadre fijo en la cara, zoom leve hacia adentro)."""
+    W, H = size
     info = media.probe(src)
-    crop_w = min(info["w"], int(info["h"] * 9 / 16)) // 2 * 2
+    crop_w = min(info["w"], int(info["h"] * W / H)) // 2 * 2
     x = face_crop_x(src, ss + dur / 2, info, crop_w) if crop_w < info["w"] else 0
     nfr = max(1, int(round(dur * fps)))
     vf = (f"fps={fps},crop={crop_w}:{info['h'] // 2 * 2}:{x}:0,scale={W}:{H}:flags=lanczos,setsar=1,"
@@ -157,9 +163,10 @@ def cut_clip(src, ss, dur, out, fps, flash=False, zoom=0.05):
 
 
 # ---------------------------------------------------------------- textos
-def caption_png(text, out, accent=(255, 200, 0), y=440, end_card=False, brand="TOGIVERSE"):
+def caption_png(text, out, accent=(255, 200, 0), y=440, end_card=False, brand="TOGIVERSE", size=(W, H)):
     """Caption de gancho arriba (cajas blancas, texto negro) o la tarjeta final."""
     from PIL import Image, ImageDraw, ImageFont
+    W, H = size
     if end_card:
         im = Image.new("RGBA", (W, H), (0, 0, 0, 255))
         d = ImageDraw.Draw(im)
@@ -197,10 +204,12 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
     """talk_mp4: parte hablada ya renderizada (1080x1920, voz a -14 LUFS). cuts: [(archivo, ss)] para el montaje.
     Devuelve el mp4 final."""
     e = cfg.get("edit") or {}
+    size = size_of(cfg)
     T = media.probe(talk_mp4)["dur"]
     beat = 60 / track["bpm"]
-    pattern = e.get("beat_pattern", [1, 1, 2, 1, 1, 2, 2, 1, 1, 2])
-    total_beats = e.get("montage_beats", 16)
+    pattern = e.get("beat_pattern", [2, 3, 2, 3, 2, 3])
+    # montaje de `montage_seconds` (5-7 s en los edits que funcionan), redondeado a beats
+    total_beats = e.get("montage_beats") or max(4, round(e.get("montage_seconds", 6) / beat))
     segs, acc, k = [], 0, 0
     while acc < total_beats and cuts:
         nb = min(pattern[k % len(pattern)], total_beats - acc)
@@ -211,15 +220,20 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
     for i, ((src, ss), dur) in enumerate(segs):
         # si hay menos momentos que cortes, la segunda pasada usa otro tramo del mismo momento
         ss = min(ss + (i // len(cuts)) * 1.2, max(0.0, media.probe(src)["dur"] - dur - 0.05))
-        parts.append(cut_clip(src, ss, dur, os.path.join(wd, f"cut{i:02d}.mp4"), fps, flash=(i == 0)))
+        parts.append(cut_clip(src, ss, dur, os.path.join(wd, f"cut{i:02d}.mp4"), fps, flash=(i == 0), size=size))
     M = sum(d for _, d in segs)
-    end = os.path.join(wd, "endcard.png")
-    caption_png("", end, end_card=True, brand=(cfg.get("brand") or {}).get("name", "TOGIVERSE").upper())
-    endmp4 = os.path.join(wd, "endcard.mp4")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", end, "-t", "1", "-r", str(fps),
-                    "-vf", "fade=in:st=0:d=0.15,format=yuv420p", "-c:v", "libx264", "-crf", "15", endmp4], check=True)
+    ends = []
+    endlen = float(e.get("end_card_seconds", 0.8)) if e.get("end_card", True) else 0.0
+    if endlen:
+        end = os.path.join(wd, "endcard.png")
+        caption_png("", end, end_card=True, brand=(cfg.get("brand") or {}).get("name", "TOGIVERSE").upper(), size=size)
+        endmp4 = os.path.join(wd, "endcard.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", end, "-t", str(endlen), "-r", str(fps),
+                        "-vf", "fade=in:st=0:d=0.15,format=yuv420p", "-c:v", "libx264", "-crf", "15", endmp4],
+                       check=True)
+        ends = [endmp4]
     cap = os.path.join(wd, "caption.png")
-    caption_png(caption, cap)
+    caption_png(caption if e.get("top_caption", False) else "", cap, y=(440 if size[1] > 1500 else 150), size=size)
     # video: talk (con caption) + cortes + tarjeta
     talkv = os.path.join(wd, "talk_cap.mp4")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", talk_mp4, "-loop", "1", "-i", cap, "-filter_complex",
@@ -228,12 +242,12 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
                    check=True, timeout=1200)
     lst = os.path.join(wd, "concat.txt")
     with open(lst, "w") as f:
-        for p in [talkv] + parts + [endmp4]:
+        for p in [talkv] + parts + ends:
             f.write(f"file '{p}'\n")
     vid = os.path.join(wd, "video_only.mp4")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", vid],
                    check=True)
-    total = T + M + 1.0
+    total = T + M + endlen
     # audio: voz (solo la parte hablada) + música alineada para que el drop caiga en T
     under = 10 ** (e.get("music_under_db", -10) / 20)
     drop_g = 10 ** (e.get("music_drop_db", 3) / 20)
