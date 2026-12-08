@@ -153,22 +153,22 @@ def face_crop_x(path, t, info, crop_w):
     return int(min(max(0, cx - crop_w / 2), info["w"] - crop_w))
 
 
-def cut_clip(src, ss, dur, out, fps, flash=False, zoom=0.05, size=(W, H)):
+def cut_clip(src, ss, dur, out, fps, flash=False, zoom=0.0, size=(W, H)):
     """Un corte de `dur` s desde `ss` (encuadre fijo en la cara, zoom leve hacia adentro)."""
     W, H = size
     info = media.probe(src)
     crop_w = min(info["w"], int(info["h"] * W / H)) // 2 * 2
     x = face_crop_x(src, ss + dur / 2, info, crop_w) if crop_w < info["w"] else 0
     nfr = max(1, int(round(dur * fps)))
-    interp = (f"{render.MI}," if (info["fps"] or 30) < 50 else f"fps={fps},")
-    vf = (f"crop={crop_w}:{info['h'] // 2 * 2}:{x}:0,scale={W}:{H}:flags=lanczos,{interp}setsar=1,"
-          f"zoompan=z='1+{zoom}*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={fps}")
+    interp = render.interp_filter(info["fps"])
+    vf = f"crop={crop_w}:{info['h'] // 2 * 2}:{x}:0,scale={W}:{H}:flags=lanczos,{interp}setsar=1"
+    if zoom:
+        vf += f",zoompan=z='1+{zoom}*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={fps}"
     if flash:
         vf += ",fade=in:st=0:d=0.25:color=white"
     # se lee 1 s extra para que la interpolación tenga cuadros de sobra
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-i", src, "-t", f"{dur + 1:.3f}", "-vf", vf,
-                    "-an", "-frames:v", str(nfr), "-c:v", "libx264", "-preset", "slow", "-crf", "12",
-                    "-pix_fmt", "yuv420p", out], check=True, timeout=600)
+                    "-an", "-frames:v", str(nfr), *render.venc(12), out], check=True, timeout=600)
     return out
 
 
@@ -220,10 +220,11 @@ def lufs(path, ss=0.0, t=None):
 
 
 # ---------------------------------------------------------------- armado
-def build(cfg, wd, talk_mp4, cuts, track, caption, fps=60):
+def build(cfg, wd, talk_mp4, cuts, track, caption, fps=None):
     """talk_mp4: parte hablada ya renderizada (1080x1920, voz a -14 LUFS). cuts: [(archivo, ss)] para el montaje.
     Devuelve el mp4 final."""
     e = cfg.get("edit") or {}
+    fps = fps or render.BASE_FPS
     size = size_of(cfg)
     T = media.probe(talk_mp4)["dur"]
     beat = 60 / track["bpm"]
@@ -249,7 +250,7 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=60):
         caption_png("", end, end_card=True, brand=(cfg.get("brand") or {}).get("name", "TOGIVERSE").upper(), size=size)
         endmp4 = os.path.join(wd, "endcard.mp4")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", end, "-t", str(endlen), "-r", str(fps),
-                        "-vf", "fade=in:st=0:d=0.15,format=yuv420p", "-c:v", "libx264", "-crf", "12", endmp4],
+                        "-vf", "fade=in:st=0:d=0.15,format=yuv420p", *render.venc(12), endmp4],
                        check=True)
         ends = [endmp4]
     cap = os.path.join(wd, "caption.png")
@@ -258,7 +259,7 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=60):
     talkv = os.path.join(wd, "talk_cap.mp4")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", talk_mp4, "-loop", "1", "-i", cap, "-filter_complex",
                     f"[0:v]fps={fps}[v];[v][1:v]overlay=0:0:shortest=1,format=yuv420p[o]", "-map", "[o]", "-an",
-                    "-t", f"{T:.3f}", "-c:v", "libx264", "-preset", "slow", "-crf", "12", talkv],
+                    "-t", f"{T:.3f}", *render.venc(12), talkv],
                    check=True, timeout=1200)
     lst = os.path.join(wd, "concat.txt")
     with open(lst, "w") as f:
@@ -292,8 +293,10 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=60):
     out = os.path.join(wd, "clip_togi.mp4")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", vid, "-i", mix, "-filter_complex",
                     f"[1:a]volume={g:.2f}dB,alimiter=limit=0.84:level=disabled[a]", "-map", "0:v", "-map", "[a]",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", f"{total:.3f}",
+                    *(["-c:v", "copy"] if render.GPU else render.venc(final=True)), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", f"{total:.3f}",
                     "-movflags", "+faststart", out], check=True, timeout=1200)
     with open(os.path.join(wd, "edit.json"), "w") as f:
         json.dump({"talk": T, "montage": M, "track": track, "cuts": [(s, d) for (_, s), d in segs]}, f)
+    if render.GPU:
+        render.rife60(out)  # 30 -> 60 fps en la GPU (NVIDIA) + NVENC
     return out

@@ -161,7 +161,7 @@ def produce(cfg, cand, wd, dry):
           "subs_style": "gradient" if use_edit and e.get("subs_style", "capcut_negative") != "ass" else "ass",
           "subs_font_style": e.get("subs_style", "capcut_negative"),
           "size": edit.size_of(cfg) if use_edit else (1080, 1920),
-          "out": "talk.mp4" if use_edit else "clip_togi.mp4"}
+          "out": "talk.mp4" if use_edit else "clip_togi.mp4", "final": not use_edit}
     out = render.render(rc)
     if use_edit:
         try:
@@ -181,7 +181,15 @@ def make_edit(cfg, cand, wd, talk, ss, to, v, plats, dry):
     track = edit.pick_track(cfg, T)
     if not track:
         raise RuntimeError(f"no hay canciones en {e.get('music_dir')}")
-    # momentos del montaje: otros picos del heatmap del mismo video (en tiempo del video original)
+    # 1) biblioteca de b-roll etiquetada (tomas icónicas de su estilo de vida que prueban lo que dice)
+    lib = broll_for(cfg, v.get("tags") or [], wd)
+    if len(lib) >= 3:
+        fps = render.BASE_FPS
+        out = edit.build(cfg, wd, talk, lib[:e.get("montage_shots", 5)], track, v.get("title") or "", fps)
+        if not dry:
+            edit.mark_used(track["file"])
+        return out
+    # 2) si no hay biblioteca: otros picos del heatmap del mismo video (en tiempo del video original)
     a0 = cand["peak"] - cfg["clip"].get("fetch_before", 45)
     times = edit.pick_cut_times(cand["heatmap"], (a0 + ss, a0 + to), e.get("cuts", 10),
                                 duration=cand.get("duration"))
@@ -206,10 +214,36 @@ def make_edit(cfg, cand, wd, talk, ss, to, v, plats, dry):
         cuts = [cuts[i] for i in order[:e.get("montage_shots", 5)]]
         if len(cuts) < 3:
             raise RuntimeError("muy pocas tomas aptas para el montaje")
-    fps = 60
+    fps = render.BASE_FPS
     out = edit.build(cfg, wd, talk, cuts, track, v.get("title") or "", fps)
     if not dry:
         edit.mark_used(track["file"])
+    return out
+
+
+def broll_for(cfg, tags, wd):
+    """Tomas de la biblioteca (`broll:` en config) que comparten tags con lo que dice TOGI, menos usadas primero.
+    Cada entrada: {video: ID de YouTube, start: s, tags: [...]} (1-1,5 s desde `start`)."""
+    lib = cfg.get("broll") or []
+    if not lib:
+        return []
+    want = set(tags)
+    with qconn() as c:
+        c.execute("create table if not exists togi_broll(k text primary key, used integer)")
+        used = dict(c.execute("select k, used from togi_broll").fetchall())
+    key = lambda b: f"{b['video']}:{b['start']}"
+    pool = sorted(lib, key=lambda b: (-len(want & set(b.get("tags") or [])), used.get(key(b), 0)))
+    pool = [b for b in pool if want & set(b.get("tags") or [])] or pool
+    out = []
+    for i, b in enumerate(pool[:cfg["edit"].get("montage_shots", 5)]):
+        p = os.path.join(wd, f"b{i:02d}.mkv")
+        try:
+            sources.download_section(cfg, b["video"], max(0, b["start"] - 1.0), b["start"] + 3.0, p)
+            out.append((p, 1.0))
+            with qconn() as c:
+                c.execute("insert into togi_broll values(?,1) on conflict(k) do update set used=used+1", (key(b),))
+        except Exception as ex:
+            log("b-roll", b, ex)
     return out
 
 

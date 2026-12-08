@@ -22,7 +22,56 @@ from .. import media
 from ..config import ASSETS
 
 W, H = 1080, 1920
+# GPU (PC de Sebastian, NVIDIA): CLIPBOT_GPU=1 -> todo se arma a 30 fps, al final RIFE (rife-ncnn-vulkan) lo lleva a
+# 60 fps en la GPU y se codifica con NVENC. Sin GPU (VPS): minterpolate en CPU + libx264.
+GPU = os.environ.get("CLIPBOT_GPU") == "1"
+RIFE = os.environ.get("CLIPBOT_RIFE", "rife-ncnn-vulkan")
+BASE_FPS = 30 if GPU else 60
 MI = "minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff:scd_threshold=8"
+
+
+def venc(crf=12, preset="slow", final=False):
+    """Codificador de video. Intermedios casi sin pérdida (para no perder calidad en cada paso); el encode final
+    a bitrate alto compatible con TikTok/IG/Shorts (~45-50 Mbps a 1440p60). NVENC en GPU, libx264 en CPU."""
+    if GPU:
+        if final:
+            return ["-c:v", "h264_nvenc", "-preset", "p7", "-tune", "hq", "-rc", "vbr", "-cq", "14", "-b:v", "45M",
+                    "-maxrate", "60M", "-bufsize", "90M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "constqp", "-qp", "8", "-pix_fmt", "yuv420p"]
+    if final:
+        return ["-c:v", "libx264", "-profile:v", "high", "-preset", preset, "-crf", "14", "-maxrate", "60M",
+                "-bufsize", "90M", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "fast", "-crf", "6", "-pix_fmt", "yuv420p"]
+
+
+def interp_filter(src_fps):
+    if GPU:
+        return "fps=30,"  # RIFE lo duplica a 60 al final
+    return f"{MI}," if (src_fps or 30) < 50 else "fps=60,"
+
+
+def rife60(path):
+    """Duplica los cuadros (30 -> 60 fps) con RIFE en la GPU y vuelve a codificar con NVENC. Reemplaza `path`."""
+    import glob
+    import shutil
+    d = path + "_rife"
+    shutil.rmtree(d, ignore_errors=True)
+    din, dout = os.path.join(d, "in"), os.path.join(d, "out")
+    os.makedirs(din)
+    os.makedirs(dout)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", path, "-fps_mode", "passthrough",
+                    os.path.join(din, "%08d.png")], check=True)
+    n = len(glob.glob(os.path.join(din, "*.png")))
+    model = os.environ.get("CLIPBOT_RIFE_MODEL", os.path.join(os.path.dirname(RIFE), "rife-v4.6"))
+    subprocess.run([RIFE, "-i", din, "-o", dout, "-n", str(2 * n), "-m", model, "-f", "%08d.png"], check=True,
+                   timeout=3600)
+    tmp = path + ".60.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", "60", "-i", os.path.join(dout, "%08d.png"),
+                    "-i", path, "-map", "0:v", "-map", "1:a?", "-c:a", "copy", *venc(final=True), "-r", "60",
+                    "-shortest", "-movflags", "+faststart", tmp], check=True, timeout=3600)
+    os.replace(tmp, path)
+    shutil.rmtree(d, ignore_errors=True)
+    return path
 
 
 def track_face(src, info, ss, to, step=0.25):
@@ -360,9 +409,8 @@ def render(c):
     with open(os.path.join(o, "camera.json"), "w") as f:
         json.dump(keys, f)
     # siempre 60 fps: si la fuente es de menos de 50 fps se interpola (movimiento compensado), como SIX STAR/SV1ONE
-    src_fps = info["fps"] or 30
-    fps = 60
-    interp = (f"{MI}," if src_fps < 50 else "fps=60,")
+    fps = BASE_FPS
+    interp = interp_filter(info["fps"])
     accent = tuple(c.get("accent", [255, 200, 0]))
     ovp = overlay_png(c, os.path.join(o, "ov_togi.png"), W, H)
     subf, extra_in, subov = "", [], ""
@@ -401,11 +449,12 @@ def render(c):
     out = os.path.join(o, c.get("out", "clip_togi.mp4"))
     cmd = ["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-t", str(dur), "-i", src, "-loop", "1", "-i", ovp,
            *extra_in, "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]", "-t", str(dur), "-r", str(fps),
-           "-c:v", "libx264", "-profile:v", "high", "-preset", c.get("preset", "slow"), "-crf", str(c.get("crf", 12)),
-           "-maxrate", "30M", "-bufsize", "60M", "-color_primaries", "bt709", "-color_trc", "bt709",
+           *venc(final=c.get("final", True) and not GPU), "-color_primaries", "bt709", "-color_trc", "bt709",
            "-colorspace", "bt709", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
            "-movflags", "+faststart", out]
     subprocess.run(cmd, check=True, timeout=3600)
+    if GPU and c.get("final", True):
+        rife60(out)
     return out
 
 
