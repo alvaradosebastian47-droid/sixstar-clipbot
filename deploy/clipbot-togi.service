@@ -1,0 +1,19 @@
+[Unit]
+Description=TOGI ClipBot (segunda instancia)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/clipbot
+ExecStart=/opt/clipbot/.venv/bin/python -m clipbot.togi.main --loop
+Environment=PATH=/opt/clipbot/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CLIPBOT_CONFIG=/opt/clipbot/config.togi.yaml
+Environment=CLIPBOT_DB=/opt/clipbot/togi.db
+# SIX STAR tiene prioridad de CPU
+Nice=10
+Restart=always
+RestartSec=30
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

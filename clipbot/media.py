@@ -57,6 +57,8 @@ def _faces(img):
         det = cv2.FaceDetectorYN.create(YUNET, "", (W, H), 0.6, 0.3, 5000)
         _, f = det.detect(bgr)
         return [] if f is None else [(r[0], r[1], r[2], r[3], r[-1]) for r in f]
+    if not hasattr(cv2, "CascadeClassifier"):  # OpenCV 5 ya no trae Haar: sin modelo YuNet no hay caras
+        return []
     cas = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     return [(x, y, w, h, 1.0) for x, y, w, h in cas.detectMultiScale(g, 1.1, 6, minSize=(40, 40))]
@@ -175,7 +177,7 @@ def game_box(info, cam):
     return [0, 0, W, H], shift
 
 
-def speech_bounds(path, peak_t, before=(4, 12), after=(1, 3), lang=None):
+def speech_bounds(path, peak_t, before=(4, 12), after=(1, 3), lang=None, min_len=12, max_len=30):
     """Ajusta inicio/fin a pausas reales del habla (faster-whisper con VAD).
 
     Devuelve (ss, to) en segundos dentro del archivo. Empieza en una pausa 4-12 s antes del pico
@@ -195,9 +197,9 @@ def speech_bounds(path, peak_t, before=(4, 12), after=(1, 3), lang=None):
     ends = [words[i].end for i in range(len(words) - 1)
             if words[i + 1].start - words[i].end > 0.25 and peak_t + after[0] <= words[i].end <= peak_t + after[1] + 4]
     to = min(ends) + 0.4 if ends else min(dur, peak_t + 2.5)
-    to = min(dur, max(to, ss + 12))
-    if to - ss > 30:
-        ss = to - 30
+    to = min(dur, max(to, ss + min_len))
+    if to - ss > max_len:
+        ss = to - max_len
     return round(ss, 2), round(to, 2), text
 
 
