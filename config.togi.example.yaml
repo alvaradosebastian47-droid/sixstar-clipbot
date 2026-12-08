@@ -83,10 +83,10 @@ edit:
   enabled: true
   aspect: "1:1"                        # 1080x1080 como @clipsoftogurt ("9:16" o "4:5" también sirven)
   music_dir: /opt/clipbot/music_togi   # mp3/m4a/wav, rotan por la menos usada. BPM y drop se detectan solos
-  tracks:                              # las 3 de Sebastian (8 dic), analizadas: drop = entrada del coro
-    - {file: dont_stop_the_music.mp3, bpm: 122.91, drop: 28.63}
-    - {file: last_friday_night.mp3, bpm: 126, drop: 173.48}
-    - {file: the_one_that_got_away.mp3, bpm: 134.94, drop: 180.88}
+  tracks:                              # drops que marcó Sebastian (8 dic), ajustados al golpe del beat más cercano
+    - {file: dont_stop_the_music.mp3, bpm: 122.91, drop: 75.09}     # 1:15
+    - {file: the_one_that_got_away.mp3, bpm: 134.94, drop: 64.03}   # 1:04
+    - {file: last_friday_night.mp3, bpm: 126, drop: 37.77}          # 0:38
   min_talk_seconds: 15                 # TOGI hablando en una sola toma: arranca en la tesis/cifra, corta en el remate
   max_talk_seconds: 28
   subs: true                           # palabra por palabra solo en la parte hablada (el montaje va limpio)

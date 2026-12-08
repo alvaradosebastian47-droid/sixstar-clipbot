@@ -22,6 +22,7 @@ import numpy as np
 from .. import media
 from ..config import ASSETS
 from ..db import open_db
+from . import render
 
 W, H = 1080, 1920
 SIZES = {"1:1": (1080, 1080), "9:16": (1080, 1920), "4:5": (1080, 1350)}
@@ -104,12 +105,14 @@ def pick_track(cfg, min_drop):
     with mconn() as c:
         for f in files:
             r = c.execute("select bpm, drop_s, used from togi_music where file=?", (f,)).fetchone()
+            fx = fixed.get(os.path.basename(f)) or {}
             if not r:
-                fx = fixed.get(os.path.basename(f)) or {}
-                bpm, drop = analyze(f)
+                bpm, drop = (fx["bpm"], fx["drop"]) if "bpm" in fx and "drop" in fx else analyze(f)
                 bpm, drop = fx.get("bpm", bpm), fx.get("drop", drop)
                 c.execute("insert into togi_music values(?,?,?,0,0)", (f, bpm, drop))
                 r = (bpm, drop, 0)
+            elif fx:  # lo fijado a mano en config.togi.yaml manda siempre
+                r = (fx.get("bpm", r[0]), fx.get("drop", r[1]), r[2])
             rows.append((f, *r))
     good = [x for x in rows if x[2] >= min_drop] or rows
     f, bpm, drop, _ = min(good, key=lambda x: (x[3], -x[2]))
@@ -157,12 +160,14 @@ def cut_clip(src, ss, dur, out, fps, flash=False, zoom=0.05, size=(W, H)):
     crop_w = min(info["w"], int(info["h"] * W / H)) // 2 * 2
     x = face_crop_x(src, ss + dur / 2, info, crop_w) if crop_w < info["w"] else 0
     nfr = max(1, int(round(dur * fps)))
-    vf = (f"fps={fps},crop={crop_w}:{info['h'] // 2 * 2}:{x}:0,scale={W}:{H}:flags=lanczos,setsar=1,"
+    interp = (f"{render.MI}," if (info["fps"] or 30) < 50 else f"fps={fps},")
+    vf = (f"crop={crop_w}:{info['h'] // 2 * 2}:{x}:0,scale={W}:{H}:flags=lanczos,{interp}setsar=1,"
           f"zoompan=z='1+{zoom}*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={fps}")
     if flash:
         vf += ",fade=in:st=0:d=0.25:color=white"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-i", src, "-t", f"{dur:.3f}", "-vf", vf,
-                    "-an", "-frames:v", str(nfr), "-c:v", "libx264", "-preset", "medium", "-crf", "15",
+    # se lee 1 s extra para que la interpolación tenga cuadros de sobra
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-i", src, "-t", f"{dur + 1:.3f}", "-vf", vf,
+                    "-an", "-frames:v", str(nfr), "-c:v", "libx264", "-preset", "slow", "-crf", "12",
                     "-pix_fmt", "yuv420p", out], check=True, timeout=600)
     return out
 
@@ -215,7 +220,7 @@ def lufs(path, ss=0.0, t=None):
 
 
 # ---------------------------------------------------------------- armado
-def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
+def build(cfg, wd, talk_mp4, cuts, track, caption, fps=60):
     """talk_mp4: parte hablada ya renderizada (1080x1920, voz a -14 LUFS). cuts: [(archivo, ss)] para el montaje.
     Devuelve el mp4 final."""
     e = cfg.get("edit") or {}
@@ -244,7 +249,7 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
         caption_png("", end, end_card=True, brand=(cfg.get("brand") or {}).get("name", "TOGIVERSE").upper(), size=size)
         endmp4 = os.path.join(wd, "endcard.mp4")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", end, "-t", str(endlen), "-r", str(fps),
-                        "-vf", "fade=in:st=0:d=0.15,format=yuv420p", "-c:v", "libx264", "-crf", "15", endmp4],
+                        "-vf", "fade=in:st=0:d=0.15,format=yuv420p", "-c:v", "libx264", "-crf", "12", endmp4],
                        check=True)
         ends = [endmp4]
     cap = os.path.join(wd, "caption.png")
@@ -253,7 +258,7 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
     talkv = os.path.join(wd, "talk_cap.mp4")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", talk_mp4, "-loop", "1", "-i", cap, "-filter_complex",
                     f"[0:v]fps={fps}[v];[v][1:v]overlay=0:0:shortest=1,format=yuv420p[o]", "-map", "[o]", "-an",
-                    "-t", f"{T:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "15", talkv],
+                    "-t", f"{T:.3f}", "-c:v", "libx264", "-preset", "slow", "-crf", "12", talkv],
                    check=True, timeout=1200)
     lst = os.path.join(wd, "concat.txt")
     with open(lst, "w") as f:

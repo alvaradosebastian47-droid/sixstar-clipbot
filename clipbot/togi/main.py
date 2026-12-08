@@ -187,7 +187,7 @@ def make_edit(cfg, cand, wd, talk, ss, to, v, plats, dry):
                                 duration=cand.get("duration"))
     cuts = []
     for i, t in enumerate(times):
-        p = os.path.join(wd, f"m{i:02d}.mp4")
+        p = os.path.join(wd, f"m{i:02d}.mkv")
         try:
             sources.download_section(cfg, cand["video_id"], max(0, t - 1.5), t + 3.0, p)
             cuts.append((p, 1.0))
@@ -206,7 +206,7 @@ def make_edit(cfg, cand, wd, talk, ss, to, v, plats, dry):
         cuts = [cuts[i] for i in order[:e.get("montage_shots", 5)]]
         if len(cuts) < 3:
             raise RuntimeError("muy pocas tomas aptas para el montaje")
-    fps = min(60, round(media.probe(talk)["fps"])) or 30
+    fps = 60
     out = edit.build(cfg, wd, talk, cuts, track, v.get("title") or "", fps)
     if not dry:
         edit.mark_used(track["file"])
@@ -297,7 +297,7 @@ def run_once(cfg, dry=False):
         os.makedirs(os.path.dirname(qdir), exist_ok=True)
         if not dry:
             shutil.copytree(wd, qdir, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("src.mp4*", "fr", "*.wav"))
+                            ignore=shutil.ignore_patterns("src.*", "m??.mkv", "cut*.mp4", "fr", "*.wav"))
         base = qdir if not dry else wd
         item = {"key": cand["key"], "video": os.path.join(base, "clip_togi.mp4"),
                 "thumb": os.path.join(base, "th", os.path.basename(res["thumb"])), "title": title,

@@ -22,6 +22,7 @@ from .. import media
 from ..config import ASSETS
 
 W, H = 1080, 1920
+MI = "minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff:scd_threshold=8"
 
 
 def track_face(src, info, ss, to, step=0.25):
@@ -358,7 +359,10 @@ def render(c):
         keys, xexpr = [(0, 0)], "0"
     with open(os.path.join(o, "camera.json"), "w") as f:
         json.dump(keys, f)
-    fps = min(60, round(info["fps"])) or 30
+    # siempre 60 fps: si la fuente es de menos de 50 fps se interpola (movimiento compensado), como SIX STAR/SV1ONE
+    src_fps = info["fps"] or 30
+    fps = 60
+    interp = (f"{MI}," if src_fps < 50 else "fps=60,")
     accent = tuple(c.get("accent", [255, 200, 0]))
     ovp = overlay_png(c, os.path.join(o, "ov_togi.png"), W, H)
     subf, extra_in, subov = "", [], ""
@@ -390,15 +394,15 @@ def render(c):
     m = json.loads(r[r.rfind("{"):r.rfind("}") + 1])
     ln = "anull" if "inf" in str(m.get("input_i")) else (f"loudnorm=I=-14:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
           f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
-    fc = (f"[0:v]setpts=PTS-STARTPTS,fps={fps},crop={crop_w}:{crop_h}:'{xexpr}':{(sh - crop_h) // 2},"
-          f"scale={W}:{H}:flags=lanczos,unsharp=5:5:0.4:5:5:0.0,setsar=1[v0];"
+    fc = (f"[0:v]setpts=PTS-STARTPTS,crop={crop_w}:{crop_h}:'{xexpr}':{(sh - crop_h) // 2},"
+          f"scale={W}:{H}:flags=lanczos,{interp}unsharp=5:5:0.4:5:5:0.0,setsar=1[v0];"
           f"[v0][1:v]overlay=0:0{subf}{subov},format=yuv420p[vout];"
           f"[0:a]asetpts=PTS-STARTPTS,{ln},aresample=48000,aformat=channel_layouts=stereo[aout]")
     out = os.path.join(o, c.get("out", "clip_togi.mp4"))
     cmd = ["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-t", str(dur), "-i", src, "-loop", "1", "-i", ovp,
            *extra_in, "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]", "-t", str(dur), "-r", str(fps),
-           "-c:v", "libx264", "-profile:v", "high", "-preset", c.get("preset", "medium"), "-crf", str(c.get("crf", 16)),
-           "-maxrate", "20M", "-bufsize", "40M", "-color_primaries", "bt709", "-color_trc", "bt709",
+           "-c:v", "libx264", "-profile:v", "high", "-preset", c.get("preset", "slow"), "-crf", str(c.get("crf", 12)),
+           "-maxrate", "30M", "-bufsize", "60M", "-color_primaries", "bt709", "-color_trc", "bt709",
            "-colorspace", "bt709", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
            "-movflags", "+faststart", out]
     subprocess.run(cmd, check=True, timeout=3600)

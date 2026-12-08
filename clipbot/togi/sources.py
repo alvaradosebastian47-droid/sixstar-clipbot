@@ -124,9 +124,9 @@ def youtube_candidates(cfg, db_used):
 
 
 def download_section(cfg, vid, a, b, out):
-    """Baja SOLO [a, b] segundos del video (máx. 1080p), con cortes exactos."""
-    cmd = _ytdlp(cfg) + ["-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
-                         "--merge-output-format", "mp4", "--download-sections", f"*{a:.1f}-{b:.1f}",
+    """Baja SOLO [a, b] segundos del video a la MÁXIMA calidad (hasta 2160p, más fps y más bitrate primero),
+    con cortes exactos. El recorte 1:1/9:16 de una fuente 4K queda mucho más nítido que de 1080p."""
+    cmd = _ytdlp(cfg) + ["-f", "bv*+ba/b", "-S", "res:2160,fps,vbr,abr", "--merge-output-format", "mkv", "--download-sections", f"*{a:.1f}-{b:.1f}",
                          "--force-keyframes-at-cuts", "-o", out, "--force-overwrites",
                          f"https://www.youtube.com/watch?v={vid}"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
@@ -183,7 +183,7 @@ def kick_candidates(cfg, db_used):
 def fetch(cfg, cand, wd):
     """Baja el material del candidato. Devuelve (archivo, segundo_del_pico_dentro_del_archivo)."""
     os.makedirs(wd, exist_ok=True)
-    src = os.path.join(wd, "src.mp4")
+    src = os.path.join(wd, "src.mkv" if cand["kind"] == "heatmap" else "src.mp4")
     if cand["kind"] == "heatmap":
         pre, post = cfg["clip"].get("fetch_before", 45), cfg["clip"].get("fetch_after", 25)
         a = max(0.0, cand["peak"] - pre)
