@@ -1,0 +1,259 @@
+"""Formato "edit" de TOGI (el que funciona en el nicho): TOGI hablando + música de fondo + caption arriba,
+y en el drop de la canción, montaje rápido de clips suyos al beat + tarjeta TOGIVERSE.
+
+Estructura:
+  [0 .. T)      TOGI hablando (9:16 con seguimiento de cara). Música ~10 dB debajo de la voz; 2 s antes del
+                drop la música sube gradual (nunca un salto).
+  [T .. T+M)    drop: flash blanco y cortes de 1-2 beats de otros momentos fuertes del MISMO video, con un
+                zoom leve; solo música (+3 dB).
+  [T+M .. +1 s) tarjeta TOGIVERSE en negro.
+Master a -14 LUFS.
+
+Música: carpeta `edit.music_dir` con mp3/m4a/wav. BPM y segundo del drop se detectan solos; se pueden fijar en
+`edit.tracks` ({file, bpm, drop}). Rota por la menos usada.
+"""
+import glob
+import json
+import os
+import subprocess
+
+import numpy as np
+
+from .. import media
+from ..config import ASSETS
+from ..db import open_db
+
+W, H = 1080, 1920
+MFONT = os.path.join(ASSETS, "fonts", "Montserrat-ExtraBold.ttf")
+
+
+# ---------------------------------------------------------------- música
+def _pcm(path, sr=11025, ss=0, t=None):
+    cmd = ["ffmpeg", "-v", "error", "-ss", str(ss)] + (["-t", str(t)] if t else []) + \
+          ["-i", path, "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"]
+    return np.frombuffer(subprocess.run(cmd, capture_output=True).stdout, np.int16).astype(np.float32) / 32768
+
+
+def analyze(path, sr=11025):
+    """(bpm, drop_s): BPM por autocorrelación del onset; drop = mayor subida de energía sostenida tras 8 s."""
+    a = _pcm(path, sr)
+    hop = 256
+    n = len(a) // hop
+    if n < 200:
+        return 120.0, 8.0
+    fr = a[:n * hop].reshape(n, hop)
+    e = np.sqrt((fr ** 2).mean(axis=1)) + 1e-6
+    fps = sr / hop
+    # BPM: autocorrelación de la novedad (subidas de energía log)
+    nov = np.maximum(0, np.diff(np.log(e)))
+    nov = nov - nov.mean()
+    ac = np.correlate(nov, nov, "full")[len(nov) - 1:]
+    lags = np.arange(len(ac))
+    bpm_of = lambda L: 60 * fps / L
+    ok = (lags > 0) & (bpm_of(np.maximum(lags, 1)) >= 70) & (bpm_of(np.maximum(lags, 1)) <= 180)
+    L = int(lags[ok][np.argmax(ac[ok])])
+    if 0 < L < len(ac) - 1:  # interpolación parabólica: el lag real casi nunca es entero
+        y0, y1, y2 = ac[L - 1], ac[L], ac[L + 1]
+        den = y0 - 2 * y1 + y2
+        L = L + (0.5 * (y0 - y2) / den if den else 0)
+    bpm = float(bpm_of(L))
+    if bpm < 90:
+        bpm *= 2  # los edits van a doble tiempo
+    # drop: ventana de 1 s cuya energía sube más respecto de los 4 s anteriores, y se sostiene 3 s
+    win = int(fps)
+    sm = np.convolve(e, np.ones(win) / win, "same")
+    best, drop = -1, 8.0
+    for i in range(int(8 * fps), len(sm) - int(3 * fps)):
+        before = sm[max(0, i - int(4 * fps)):i].mean()
+        after = sm[i:i + int(3 * fps)].mean()
+        r = after / before
+        if r > best:
+            best, drop = r, i / fps
+    # se ajusta al beat más cercano (con fase del onset más fuerte cerca)
+    beat = 60 / bpm
+    j0 = int(max(0, (drop - beat) * fps))
+    j1 = int(min(len(nov), (drop + beat) * fps))
+    if j1 > j0:
+        drop = (j0 + int(np.argmax(nov[j0:j1]))) / fps
+    return round(bpm, 2), round(drop, 2)
+
+
+def mconn():
+    return open_db("create table if not exists togi_music(file text primary key, bpm real, drop_s real, used integer, last real)")
+
+
+def pick_track(cfg, min_drop):
+    """La canción menos usada cuyo drop llega después de `min_drop` s (o cualquiera si ninguna)."""
+    e = cfg.get("edit") or {}
+    d = e.get("music_dir")
+    files = sorted(sum((glob.glob(os.path.join(d, x)) for x in ("*.mp3", "*.m4a", "*.wav", "*.aac")), [])) if d else []
+    if not files:
+        return None
+    fixed = {t["file"]: t for t in (e.get("tracks") or [])}
+    rows = []
+    with mconn() as c:
+        for f in files:
+            r = c.execute("select bpm, drop_s, used from togi_music where file=?", (f,)).fetchone()
+            if not r:
+                fx = fixed.get(os.path.basename(f)) or {}
+                bpm, drop = analyze(f)
+                bpm, drop = fx.get("bpm", bpm), fx.get("drop", drop)
+                c.execute("insert into togi_music values(?,?,?,0,0)", (f, bpm, drop))
+                r = (bpm, drop, 0)
+            rows.append((f, *r))
+    good = [x for x in rows if x[2] >= min_drop] or rows
+    f, bpm, drop, _ = min(good, key=lambda x: (x[3], -x[2]))
+    return {"file": f, "bpm": bpm, "drop": drop}
+
+
+def mark_used(f):
+    import time
+    with mconn() as c:
+        c.execute("update togi_music set used=used+1, last=? where file=?", (time.time(), f))
+
+
+# ---------------------------------------------------------------- cortes del montaje
+def pick_cut_times(heatmap, avoid, n, min_gap=40, duration=None):
+    """Segundos de los momentos más repetidos del video fuera de la parte hablada `avoid` (a, b)."""
+    pts = sorted(((h["start_time"] + h["end_time"]) / 2, h["value"]) for h in heatmap or [])
+    lo = max(30.0, (duration or 0) * 0.02)
+    hi = (duration or 1e9) - 20
+    cand = sorted([(t, v) for t, v in pts if lo <= t <= hi and not (avoid[0] - 20 <= t <= avoid[1] + 20)],
+                  key=lambda x: -x[1])
+    out = []
+    for t, v in cand:
+        if all(abs(t - u) >= min_gap for u in out):
+            out.append(t)
+        if len(out) >= n:
+            break
+    return sorted(out)  # en orden cronológico: cuenta la historia del video
+
+
+def face_crop_x(path, t, info, crop_w):
+    img = media._read_frame(path, t, info["w"], info["h"])
+    cx = info["w"] / 2
+    if img is not None:
+        fs = media._faces(img)
+        if fs:
+            f = max(fs, key=lambda f: f[2])
+            cx = f[0] + f[2] / 2
+    return int(min(max(0, cx - crop_w / 2), info["w"] - crop_w))
+
+
+def cut_clip(src, ss, dur, out, fps, flash=False, zoom=0.05):
+    """Un corte 9:16 de `dur` s desde `ss` (encuadre fijo en la cara, zoom leve hacia adentro)."""
+    info = media.probe(src)
+    crop_w = min(info["w"], int(info["h"] * 9 / 16)) // 2 * 2
+    x = face_crop_x(src, ss + dur / 2, info, crop_w) if crop_w < info["w"] else 0
+    nfr = max(1, int(round(dur * fps)))
+    vf = (f"fps={fps},crop={crop_w}:{info['h'] // 2 * 2}:{x}:0,scale={W}:{H}:flags=lanczos,setsar=1,"
+          f"zoompan=z='1+{zoom}*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={fps}")
+    if flash:
+        vf += ",fade=in:st=0:d=0.25:color=white"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-i", src, "-t", f"{dur:.3f}", "-vf", vf,
+                    "-an", "-frames:v", str(nfr), "-c:v", "libx264", "-preset", "medium", "-crf", "15",
+                    "-pix_fmt", "yuv420p", out], check=True, timeout=600)
+    return out
+
+
+# ---------------------------------------------------------------- textos
+def caption_png(text, out, accent=(255, 200, 0), y=440, end_card=False, brand="TOGIVERSE"):
+    """Caption de gancho arriba (cajas blancas, texto negro) o la tarjeta final."""
+    from PIL import Image, ImageDraw, ImageFont
+    if end_card:
+        im = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+        d = ImageDraw.Draw(im)
+        f = ImageFont.truetype(MFONT, 120)
+        d.text((W / 2, H / 2), brand, font=f, fill=(255, 255, 255), anchor="mm")
+        im.save(out)
+        return out
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    S = 62
+    f = ImageFont.truetype(MFONT, S)
+    words, lines, cur = (text or "").split(), [], ""
+    for w in words:
+        t = (cur + " " + w).strip()
+        if d.textlength(t, font=f) > 900 and cur:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = t
+    if cur:
+        lines.append(cur)
+    LH = int(S * 1.3)
+    for i, ln in enumerate(lines[:4]):
+        lw = d.textlength(ln, font=f)
+        yc = y + i * LH
+        d.rounded_rectangle([(W - lw) / 2 - 24, yc - LH / 2, (W + lw) / 2 + 24, yc + LH / 2], radius=18,
+                            fill=(255, 255, 255, 245))
+        d.text((W / 2, yc + 2), ln, font=f, fill=(0, 0, 0), anchor="mm")
+    im.save(out)
+    return out
+
+
+# ---------------------------------------------------------------- armado
+def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
+    """talk_mp4: parte hablada ya renderizada (1080x1920, voz a -14 LUFS). cuts: [(archivo, ss)] para el montaje.
+    Devuelve el mp4 final."""
+    e = cfg.get("edit") or {}
+    T = media.probe(talk_mp4)["dur"]
+    beat = 60 / track["bpm"]
+    pattern = e.get("beat_pattern", [1, 1, 2, 1, 1, 2, 2, 1, 1, 2])
+    total_beats = e.get("montage_beats", 16)
+    segs, acc, k = [], 0, 0
+    while acc < total_beats and cuts:
+        nb = min(pattern[k % len(pattern)], total_beats - acc)
+        segs.append((cuts[k % len(cuts)], nb * beat))
+        acc += nb
+        k += 1
+    parts = []
+    for i, ((src, ss), dur) in enumerate(segs):
+        # si hay menos momentos que cortes, la segunda pasada usa otro tramo del mismo momento
+        ss = min(ss + (i // len(cuts)) * 1.2, max(0.0, media.probe(src)["dur"] - dur - 0.05))
+        parts.append(cut_clip(src, ss, dur, os.path.join(wd, f"cut{i:02d}.mp4"), fps, flash=(i == 0)))
+    M = sum(d for _, d in segs)
+    end = os.path.join(wd, "endcard.png")
+    caption_png("", end, end_card=True, brand=(cfg.get("brand") or {}).get("name", "TOGIVERSE").upper())
+    endmp4 = os.path.join(wd, "endcard.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", end, "-t", "1", "-r", str(fps),
+                    "-vf", "fade=in:st=0:d=0.15,format=yuv420p", "-c:v", "libx264", "-crf", "15", endmp4], check=True)
+    cap = os.path.join(wd, "caption.png")
+    caption_png(caption, cap)
+    # video: talk (con caption) + cortes + tarjeta
+    talkv = os.path.join(wd, "talk_cap.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", talk_mp4, "-loop", "1", "-i", cap, "-filter_complex",
+                    f"[0:v]fps={fps}[v];[v][1:v]overlay=0:0:shortest=1,format=yuv420p[o]", "-map", "[o]", "-an",
+                    "-t", f"{T:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "15", talkv],
+                   check=True, timeout=1200)
+    lst = os.path.join(wd, "concat.txt")
+    with open(lst, "w") as f:
+        for p in [talkv] + parts + [endmp4]:
+            f.write(f"file '{p}'\n")
+    vid = os.path.join(wd, "video_only.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", vid],
+                   check=True)
+    total = T + M + 1.0
+    # audio: voz (solo la parte hablada) + música alineada para que el drop caiga en T
+    under = 10 ** (e.get("music_under_db", -10) / 20)
+    drop_g = 10 ** (e.get("music_drop_db", 3) / 20)
+    R = max(0.0, T - 2.0)
+    mstart = track["drop"] - T
+    delay_ms = int(max(0, -mstart) * 1000)
+    vol = (f"volume='if(lt(t,{R:.3f}),{under:.4f},if(lt(t,{T:.3f}),{under:.4f}+({drop_g:.4f}-{under:.4f})*"
+           f"pow((t-{R:.3f})/{max(0.01, T - R):.3f},2),{drop_g:.4f}))':eval=frame")
+    fade_out = total - 0.6
+    af = (f"[1:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11,"
+          f"adelay={delay_ms}|{delay_ms},atrim=0:{total:.3f},asetpts=PTS-STARTPTS,{vol},"
+          f"afade=t=out:st={fade_out:.3f}:d=0.6[m];"
+          f"[0:a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur={total:.3f}[v];"
+          f"[v][m]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89,"
+          f"loudnorm=I=-14:TP=-1.5:LRA=11,atrim=0:{total:.3f}[a]")
+    out = os.path.join(wd, "clip_togi.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", talk_mp4, "-ss", f"{max(0, mstart):.3f}", "-i", track["file"],
+                    "-i", vid, "-filter_complex", af, "-map", "2:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac",
+                    "-b:a", "256k", "-ar", "48000", "-t", f"{total:.3f}", "-movflags", "+faststart", out],
+                   check=True, timeout=1200)
+    with open(os.path.join(wd, "edit.json"), "w") as f:
+        json.dump({"talk": T, "montage": M, "track": track, "cuts": [(s, d) for (_, s), d in segs]}, f)
+    return out

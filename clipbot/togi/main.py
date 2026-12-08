@@ -22,7 +22,7 @@ import traceback
 from .. import config as C, db, media, notify
 from ..db import open_db
 from ..publish import youtube, uploadpost
-from . import sources, judge as J, render
+from . import sources, judge as J, render, edit
 
 LANG = "togi"  # clave de "idioma" en las tablas compartidas de db.py
 PLATFORMS = ("youtube", "tiktok", "instagram")
@@ -139,18 +139,67 @@ def produce(cfg, cand, wd, dry):
                          os.path.join(wd, "fr"))
     if dry and not cfg["keys"].get("anthropic_api_key"):
         v = {"score": 10, "reason": "prueba sin juez", "category": "lifestyle", "casino_visible": False,
-             "hook_start": 0, "title": "togi test clip 🔥", "question": "thoughts?"}
+             "hook_start": 0, "title": "togi test clip 🔥", "question": "thoughts?",
+             "caption": "togi when the gym bro said he was natty"}
     else:
         v = J.judge(cfg, shots, transcript, cand["context"])
     if v.get("score", 0) < cfg["judge"]["min_score"]:
         return None, v
     if v["hook_start"] and to - (ss + v["hook_start"]) >= k["min_seconds"] * 0.8:
         ss = round(ss + v["hook_start"], 2)
+    plats = targets(cfg, cand, v)
+    e = cfg.get("edit") or {}
+    use_edit = e.get("enabled") and cand["kind"] == "heatmap" and cand.get("heatmap")
+    if use_edit and to - ss > e.get("max_talk_seconds", 35):
+        to = round(ss + e.get("max_talk_seconds", 35), 2)  # (el corte fino lo da la pausa más cercana abajo)
     rc = {"dir": wd, "src": src, "ss": ss, "to": to, "accent": cfg["brand"]["accent"], "brand": cfg["brand"],
-          "subs": cfg["clip"].get("subs", True), "lang": "en"}
+          "subs": (e.get("subs", False) if use_edit else cfg["clip"].get("subs", True)), "lang": "en",
+          "out": "talk.mp4" if use_edit else "clip_togi.mp4"}
     out = render.render(rc)
+    if use_edit:
+        try:
+            out = make_edit(cfg, cand, wd, out, ss, to, v, plats, dry)
+        except Exception:
+            log("edit falló, se publica el clip simple:", traceback.format_exc()[-500:])
+            out = shutil.copy(out, os.path.join(wd, "clip_togi.mp4"))
     thumb = media.frames(out, [min(max(0.5, peak_t - ss), to - ss - 0.5)], os.path.join(wd, "th"), width=1080)[0]
-    return {"video": out, "thumb": thumb, "verdict": v}, v
+    return {"video": out, "thumb": thumb, "verdict": v, "plats": plats}, v
+
+
+def make_edit(cfg, cand, wd, talk, ss, to, v, plats, dry):
+    """TOGI hablando + música + caption, y en el drop montaje rápido de otros momentos del mismo video."""
+    e = cfg["edit"]
+    T = media.probe(talk)["dur"]
+    track = edit.pick_track(cfg, T)
+    if not track:
+        raise RuntimeError(f"no hay canciones en {e.get('music_dir')}")
+    # momentos del montaje: otros picos del heatmap del mismo video (en tiempo del video original)
+    a0 = cand["peak"] - cfg["clip"].get("fetch_before", 45)
+    times = edit.pick_cut_times(cand["heatmap"], (a0 + ss, a0 + to), e.get("cuts", 10),
+                                duration=cand.get("duration"))
+    cuts = []
+    for i, t in enumerate(times):
+        p = os.path.join(wd, f"m{i:02d}.mp4")
+        try:
+            sources.download_section(cfg, cand["video_id"], max(0, t - 1.5), t + 3.0, p)
+            cuts.append((p, 1.0))
+        except Exception as ex:
+            log("corte", i, ex)
+    if len(cuts) < 3:
+        raise RuntimeError("muy pocos cortes para el montaje")
+    # a TikTok/IG no puede ir ni un cuadro de casino: el juez revisa cada corte
+    if set(plats) - {"youtube"} and not (dry and not cfg["keys"].get("anthropic_api_key")):
+        fr = [media.frames(p, [s + 0.6], os.path.join(wd, f"mf{i}"))[0] for i, (p, s) in enumerate(cuts)]
+        bad = J.check_cuts(cfg, fr)
+        cuts = [c for i, c in enumerate(cuts) if i not in bad]
+        log(f"montaje: {len(bad)} cortes quitados por el juez")
+        if len(cuts) < 3:
+            raise RuntimeError("muy pocos cortes aptos para TikTok/IG")
+    fps = min(60, round(media.probe(talk)["fps"])) or 30
+    out = edit.build(cfg, wd, talk, cuts, track, v.get("caption") or "", fps)
+    if not dry:
+        edit.mark_used(track["file"])
+    return out
 
 
 def targets(cfg, cand, v):
@@ -222,7 +271,7 @@ def run_once(cfg, dry=False):
             if not dry:
                 db.event(day, LANG, "descartado")
             continue
-        plats = targets(cfg, cand, v)
+        plats = res["plats"]
         if not plats:
             log("sin plataforma para esta categoría:", v.get("category"))
             continue

@@ -30,10 +30,12 @@ Write (US English, natural, lowercase except names, no clickbait lies, 0-2 emoji
 - title: WHO + WHAT HAPPENED, max 90 chars (e.g. "togi bets his car on one spin of roulette 😳"). Never reveal the
   ending in the title.
 - question: short first-comment question that invites replies.
+- caption: on-screen hook text shown on top of the video, 3-10 words, lowercase, TikTok-edit style, sets up the
+  moment without spoiling it (e.g. "togi when the car dealer laughed at him", "pov: you bet your car on black").
 
 Reply ONLY with JSON:
 {{"score": 0-10, "reason": "max 25 words", "category": one of {cats}, "casino_visible": true|false,
- "hook_start": 0-6, "title": "...", "question": "..."}}"""
+ "hook_start": 0-6, "title": "...", "question": "...", "caption": "..."}}"""
 
 
 def judge(cfg, frames, transcript, context):
@@ -66,3 +68,29 @@ def judge(cfg, frames, transcript, context):
 def is_casino(cand, verdict):
     """Casino = solo YouTube. Ante la duda (Kick, o el juez lo vio), es casino."""
     return bool(cand.get("casino") or verdict.get("casino_visible") or verdict.get("category") == "casino")
+
+
+CUTS_PROMPT = """These are {n} frames, one per short shot that will be used in a fast montage on TikTok/Instagram.
+For each frame, say if it must be REMOVED: gambling of any kind visible (slots, cards, chips, roulette, betting
+screens, casino floor), black/loading screen, ad/sponsor/logo card, unreadable blur, or someone other than TOGI's
+world (another creator's podcast set). Reply ONLY with JSON: {{"remove": [indexes starting at 0]}}"""
+
+
+def check_cuts(cfg, frames):
+    """Índices de cortes del montaje que no pueden ir a TikTok/IG (casino, negro, anuncios)."""
+    client = anthropic.Anthropic(api_key=cfg["keys"]["anthropic_api_key"])
+    content = []
+    for i, p in enumerate(frames):
+        with open(p, "rb") as f:
+            content.append({"type": "text", "text": f"Frame {i}:"})
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                         "data": base64.b64encode(f.read()).decode()}})
+    content.append({"type": "text", "text": CUTS_PROMPT.format(n=len(frames))})
+    msg = client.messages.create(model=cfg["judge"]["model"], max_tokens=300,
+                                 messages=[{"role": "user", "content": content}])
+    txt = "".join(b.text for b in msg.content if b.type == "text")
+    m = re.search(r"\{.*\}", txt, re.S)
+    try:
+        return {int(i) for i in json.loads(m.group(0)).get("remove", [])} if m else set(range(len(frames)))
+    except (json.JSONDecodeError, ValueError, TypeError):
+        return set(range(len(frames)))

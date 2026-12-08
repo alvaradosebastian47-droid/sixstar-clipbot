@@ -113,6 +113,7 @@ def youtube_candidates(cfg, db_used):
             cands.append({
                 "kind": "heatmap", "key": f"yt:{v['id']}:{int(t // 60)}", "platform": "youtube",
                 "video_id": v["id"], "video_title": info.get("title") or v["title"], "peak": t,
+                "heatmap": info.get("heatmap") or [],
                 "duration": info.get("duration"), "channel": v["channel"], "credit": v["credit"],
                 "moment_ts": up + t if up else None,
                 "score": val * boost * (1 + min(info.get("view_count") or 0, 6_000_000) / 6_000_000),

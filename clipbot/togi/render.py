@@ -220,7 +220,7 @@ def render(c):
           f"scale={W}:{H}:flags=lanczos,unsharp=5:5:0.4:5:5:0.0,setsar=1[v0];"
           f"[v0][1:v]overlay=0:0{subf},format=yuv420p[vout];"
           f"[0:a]asetpts=PTS-STARTPTS,{ln},aresample=48000,aformat=channel_layouts=stereo[aout]")
-    out = os.path.join(o, "clip_togi.mp4")
+    out = os.path.join(o, c.get("out", "clip_togi.mp4"))
     cmd = ["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-t", str(dur), "-i", src, "-loop", "1", "-i", ovp,
            "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]", "-t", str(dur), "-r", str(fps),
            "-c:v", "libx264", "-profile:v", "high", "-preset", c.get("preset", "medium"), "-crf", str(c.get("crf", 16)),

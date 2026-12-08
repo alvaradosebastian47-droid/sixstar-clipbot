@@ -71,3 +71,18 @@ keys:
   telegram_chat_id: ""
   youtube:
     togi: {client_id: "", client_secret: "", refresh_token: ""}   # proyecto de Google Cloud PROPIO
+
+# Formato "edit" (el que funciona en el nicho de TOGI): TOGI hablando + música + caption arriba,
+# y en el drop de la canción, cortes rápidos al beat de otros momentos del mismo video + tarjeta TOGIVERSE.
+# Si no hay canciones o falla, sale el clip simple.
+edit:
+  enabled: true
+  music_dir: /opt/clipbot/music_togi   # mp3/m4a/wav. BPM y drop se detectan solos
+  tracks: []                           # opcional, para fijar a mano: - {file: cancion.mp3, bpm: 126, drop: 37.78}
+  max_talk_seconds: 35
+  subs: false                          # subtítulos palabra por palabra en la parte hablada
+  cuts: 10                             # momentos distintos que se bajan para el montaje
+  montage_beats: 16                    # largo del montaje (16 beats a 126 BPM = 7,6 s)
+  beat_pattern: [1, 1, 2, 1, 1, 2, 2, 1, 1, 2]
+  music_under_db: -10                  # música bajo la voz
+  music_drop_db: 3                     # música en el drop

@@ -67,7 +67,10 @@ Corre en el mismo VPS y la misma carpeta, con config, base de datos y servicio p
 
 - **Fuentes**: picos del heatmap ("momentos más repetidos", `yt-dlp -j`) de TOGI (@ShaneStoffer) y TOGIEXTRAS,
   primero videos nuevos y luego el catálogo por vistas; Kick `togi` (clips del día y picos de chat).
-- **Formato**: 9:16 que sigue la cara (cámara quieta dentro de una zona central, paneo suave, corte directo en
+- **Formato edit** (`clipbot/togi/edit.py`, por defecto): TOGI hablando + música de fondo + caption de gancho arriba;
+  en el drop de la canción, flash y cortes de 1-2 beats de otros picos del mismo video + tarjeta TOGIVERSE.
+  Canciones en `/opt/clipbot/music_togi/` (BPM y drop automáticos). Sin canciones, sale el clip simple.
+- **Formato simple**: 9:16 que sigue la cara (cámara quieta dentro de una zona central, paneo suave, corte directo en
   cambios de toma), subtítulos grandes palabra por palabra, marca TOGIVERSE discreta.
 - **Juez**: momento que se entienda solo, gancho al inicio (puede recortar hasta 6 s), cero promoción de casino,
   nada de podcasts de terceros.
