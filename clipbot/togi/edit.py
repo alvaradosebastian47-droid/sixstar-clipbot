@@ -168,7 +168,7 @@ def cut_clip(src, ss, dur, out, fps, flash=False, zoom=0.0, size=(W, H)):
         vf += ",fade=in:st=0:d=0.25:color=white"
     # se lee 1 s extra para que la interpolación tenga cuadros de sobra
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-i", src, "-t", f"{dur + 1:.3f}", "-vf", vf,
-                    "-an", "-frames:v", str(nfr), *render.venc(12), out], check=True, timeout=600)
+                    "-an", "-frames:v", str(nfr), *render.venc(12), out], check=True, timeout=3600)
     return out
 
 
@@ -260,7 +260,7 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=None):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", talk_mp4, "-loop", "1", "-i", cap, "-filter_complex",
                     f"[0:v]fps={fps}[v];[v][1:v]overlay=0:0:shortest=1,format=yuv420p[o]", "-map", "[o]", "-an",
                     "-t", f"{T:.3f}", *render.venc(12), talkv],
-                   check=True, timeout=1200)
+                   check=True, timeout=3600)
     lst = os.path.join(wd, "concat.txt")
     with open(lst, "w") as f:
         for p in [talkv] + parts + ends:  # sin montaje: habla + tarjeta
@@ -287,14 +287,27 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=None):
           f"[v][m]amix=inputs=2:duration=longest:normalize=0,atrim=0:{total:.3f}[a]")
     mix = os.path.join(wd, "mix.wav")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", talk_mp4, "-ss", f"{max(0, mstart):.3f}", "-i", track["file"],
-                    "-filter_complex", af, "-map", "[a]", "-c:a", "pcm_f32le", mix], check=True, timeout=1200)
+                    "-filter_complex", af, "-map", "[a]", "-c:a", "pcm_f32le", mix], check=True, timeout=3600)
     # master a -14 LUFS con ganancia fija (se conserva el salto del drop) + limitador de picos
     g = -14 - lufs(mix)
     out = os.path.join(wd, "clip_togi.mp4")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", vid, "-i", mix, "-filter_complex",
-                    f"[1:a]volume={g:.2f}dB,alimiter=limit=0.84:level=disabled[a]", "-map", "0:v", "-map", "[a]",
-                    *(["-c:v", "copy"] if render.GPU else render.venc(final=True)), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", f"{total:.3f}",
-                    "-movflags", "+faststart", out], check=True, timeout=1200)
+    base = ["ffmpeg", "-v", "error", "-y", "-i", vid, "-i", mix, "-filter_complex",
+            f"[1:a]volume={g:.2f}dB,alimiter=limit=0.84:level=disabled[a]", "-map", "0:v", "-map", "[a]"]
+    tail = ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", f"{total:.3f}", "-movflags", "+faststart", out]
+    max_mb = e.get("max_mb")
+    if max_mb and not render.GPU:
+        # un solo encode final en 2 pasadas al bitrate exacto que cabe en `max_mb` (Telegram: 50 MB por archivo),
+        # con techo de 45 Mb/s; a 1440p60 y 11-20 Mb/s no hay pérdida visible (CapCut vuelve a exportar igual)
+        kbps = int(min(45000, (max_mb * 8 * 1000 * 0.97) / total - 256))
+        vv = ["-c:v", "libx264", "-profile:v", "high", "-preset", "slow", "-b:v", f"{kbps}k",
+              "-maxrate", f"{int(kbps * 1.6)}k", "-bufsize", f"{kbps * 3}k", "-pix_fmt", "yuv420p",
+              "-passlogfile", os.path.join(wd, "x264pass")]
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", vid, *vv, "-pass", "1", "-an", "-t", f"{total:.3f}",
+                        "-f", "null", os.devnull], check=True, timeout=7200)
+        subprocess.run(base + vv + ["-pass", "2"] + tail, check=True, timeout=7200)
+    else:
+        subprocess.run(base + (["-c:v", "copy"] if render.GPU else render.venc(final=True)) + tail,
+                       check=True, timeout=7200)
     with open(os.path.join(wd, "edit.json"), "w") as f:
         json.dump({"talk": T, "montage": M, "track": track, "cuts": [(s, d) for (_, s), d in segs]}, f)
     if render.GPU:

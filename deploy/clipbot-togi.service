@@ -9,8 +9,12 @@ ExecStart=/opt/clipbot/.venv/bin/python -m clipbot.togi.main --loop
 Environment=PATH=/opt/clipbot/.venv/bin:/usr/local/bin:/usr/bin:/bin
 Environment=CLIPBOT_CONFIG=/opt/clipbot/config.togi.yaml
 Environment=CLIPBOT_DB=/opt/clipbot/togi.db
-# SIX STAR tiene prioridad de CPU
-Nice=10
+# SIX STAR tiene prioridad total: TOGI solo usa CPU y disco que SIX STAR deja libres (render por CPU, sin GPU)
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+CPUWeight=1
+MemoryMax=5G
 Restart=always
 RestartSec=30
 LimitNOFILE=65536

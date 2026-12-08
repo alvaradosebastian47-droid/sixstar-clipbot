@@ -127,7 +127,11 @@ def download_section(cfg, vid, a, b, out):
     """Baja SOLO [a, b] segundos del video a la MÁXIMA calidad (hasta 2160p, más fps y más bitrate primero),
     con cortes exactos. El recorte 1:1/9:16 de una fuente 4K queda mucho más nítido que de 1080p."""
     cmd = _ytdlp(cfg) + ["-f", "bv*+ba/b", "-S", "res:2160,fps,vbr,abr", "--merge-output-format", "mkv", "--download-sections", f"*{a:.1f}-{b:.1f}",
-                         "--force-keyframes-at-cuts", "-o", out, "--force-overwrites",
+                         "--force-keyframes-at-cuts",
+                         # al cortar en cuadros exactos yt-dlp recodifica con ffmpeg; sin esto usa crf 23 por defecto
+                         # (4K quedaba a ~6 Mb/s, la mitad del original). crf 12 = casi sin pérdida
+                         "--downloader-args", "ffmpeg_o:-c:v libx264 -crf 12 -preset veryfast -c:a copy",
+                         "-o", out, "--force-overwrites",
                          f"https://www.youtube.com/watch?v={vid}"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
     if r.returncode or not os.path.exists(out):

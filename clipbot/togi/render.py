@@ -342,8 +342,13 @@ def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2
     os.makedirs(sd, exist_ok=True)
     blank = os.path.join(sd, "blank.png")
     Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(blank)
-    if style in ("serif_blue", "capcut_negative"):
-        max_words, center_y = 1, 0.52
+    ref = style in ("serif_blue", "capcut_negative")
+    if ref:
+        # medido cuadro por cuadro en @clipsoftogurt (ver ejemplos/subs_animacion_ref.md): 1 palabra, centrada,
+        # centro vertical ~50 % del alto, aparece ~2 cuadros (60 fps) después del inicio de la palabra
+        max_words, center_y = 1, 0.50
+    lag, hold, gap_max = (2 / 60, 0.30, 0.5) if ref else (0.0, 0.2, 0.6)
+    snapf = (lambda x: round(x * fps) / fps) if ref else (lambda x: x)
     # grupos de 1-2 palabras; una pausa corta el grupo
     groups, i = [], 0
     while i < len(words):
@@ -356,9 +361,11 @@ def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2
         i += len(g)
     lines, t = [], 0.0
     for n, g in enumerate(groups):
-        st = max(t, g[0].start)
-        en = groups[n + 1][0].start if n + 1 < len(groups) and groups[n + 1][0].start - g[-1].end < 0.6 \
-            else g[-1].end + 0.2
+        # la palabra se queda hasta que entra la siguiente (corte seco, sin hueco); solo en una pausa
+        # de más de gap_max s se quita `hold` s después de terminar
+        st = max(t, snapf(g[0].start + lag))
+        en = snapf(groups[n + 1][0].start + lag) if n + 1 < len(groups) and \
+            groups[n + 1][0].start - g[-1].end < gap_max else snapf(g[-1].end + hold)
         en = min(en, dur)
         if en - st < 0.04:
             continue
@@ -367,8 +374,9 @@ def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2
         txt = " ".join(censor(re.sub(r"[^\w'*!?.,$%-]", "", w.word.strip())).upper() for w in g).strip()
         if style in ("serif_blue", "capcut_negative"):
             txt = txt.strip(".,!?")
-        # "pop" de entrada: 80 % -> 100 % en 3 cuadros
-        steps = [0.8, 0.87, 0.94, 1.0] if style in ("serif_blue", "capcut_negative") and en - st > 4 / fps else [1.0]
+        # sin animación de entrada ni de salida: la palabra aparece entera en su primer cuadro y se cambia
+        # en seco por la siguiente (así lo hace la referencia, medido cuadro por cuadro)
+        steps = [1.0]
         for j, sc in enumerate(steps):
             im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             if txt:
@@ -387,7 +395,7 @@ def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2
     with open(lst, "w") as f:
         f.write("ffconcat version 1.0\n" + "\n".join(lines) + "\n")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-r", str(fps),
-                    "-t", f"{dur:.3f}", "-c:v", "png", "-pix_fmt", "rgba", out_mov], check=True, timeout=900)
+                    "-t", f"{dur:.3f}", "-c:v", "png", "-pix_fmt", "rgba", out_mov], check=True, timeout=3600)
     return out_mov
 
 

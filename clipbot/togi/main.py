@@ -155,7 +155,7 @@ def produce(cfg, cand, wd, dry):
     if not (lo - 3 <= to - ss <= hi + 3):
         return None, {"score": 0, "reason": f"duración {to - ss:.1f} s fuera de {lo}-{hi} s"}
     v["start"], v["end"] = ss, to
-    plats = targets(cfg, cand, v)
+    plats = ["youtube", "tiktok", "instagram"] if delivery_mode(cfg) else targets(cfg, cand, v)
     rc = {"dir": wd, "src": src, "ss": ss, "to": to, "accent": cfg["brand"]["accent"], "brand": cfg["brand"],
           "subs": (e.get("subs", False) if use_edit else cfg["clip"].get("subs", True)), "lang": "en",
           "subs_style": "gradient" if use_edit and e.get("subs_style", "capcut_negative") != "ass" else "ass",
@@ -279,10 +279,119 @@ def texts(cfg, cand, v):
     return title, desc, "\n".join(" ".join(ln.split()) for ln in caption.splitlines()).strip()
 
 
+def delivery_mode(cfg):
+    return (cfg.get("delivery") or {}).get("mode") == "telegram"
+
+
+def tg_send_clip(cfg, path, caption, name):
+    """Manda el mp4 como DOCUMENTO (Telegram no lo recomprime). Bot API estándar: máx. 50 MB por archivo,
+    por eso el encode final se ajusta a `edit.max_mb`. Devuelve True si Telegram confirmó."""
+    import requests
+    tok, chat = cfg["keys"].get("telegram_bot_token"), cfg["keys"].get("telegram_chat_id")
+    if not tok or not chat:
+        log("sin token/chat de Telegram; el clip queda en", path)
+        return False
+    for intento in range(3):
+        try:
+            with open(path, "rb") as f:
+                r = requests.post(f"https://api.telegram.org/bot{tok}/sendDocument",
+                                  data={"chat_id": chat, "caption": caption[:1000]},
+                                  files={"document": (name, f, "video/mp4")}, timeout=900)
+            if r.ok and r.json().get("ok"):
+                return True
+            log("telegram rechazó el clip:", r.status_code, r.text[:300])
+            if r.status_code == 413:
+                return False
+        except Exception as e:
+            log("telegram error:", e)
+        time.sleep(30 * (intento + 1))
+    return False
+
+
+def run_deliver(cfg, dry=False):
+    """Modo Telegram: no publica en ninguna red. Hace `per_day` clips al día, separados `min_minutes_between`,
+    y manda cada mp4 (1:1, 60 fps, sin subtítulos) por Telegram para que Sebastian le ponga subtítulos en CapCut
+    y lo suba a mano. Material: solo YouTube (Kick = casino) y nada de casino."""
+    d = cfg["delivery"]
+    t = C.now(cfg)
+    day = t.strftime("%Y-%m-%d")
+    hechos = db.posts_today(LANG, "telegram", day)
+    falta_min = d.get("min_minutes_between", 180) - (time.time() - db.last_post_ts(LANG, "telegram")) / 60
+    if hechos >= d.get("per_day", 3) or (falta_min > 0 and not dry):
+        log(f"telegram: {hechos}/{d.get('per_day', 3)} hoy; próximo en {max(0, falta_min):.0f} min")
+        return
+    used = lambda key: db.is_used(key, LANG)
+    cands = sources.youtube_candidates(cfg, used)
+    for c in [c for c in cands if c["kind"] == "ytdone"]:
+        if not dry:
+            db.mark_used(c["key"], LANG, "togi")
+    cands = sorted([c for c in cands if c["kind"] != "ytdone" and not c.get("casino")], key=lambda c: -c["score"])
+    log(f"{len(cands)} candidatos · entregados hoy {hechos}")
+    for cand in cands[:cfg.get("tries_per_run", 3)]:
+        if db.moment_near("togi", cand.get("moment_ts"), window=240):
+            continue
+        wd = os.path.join(cfg["workdir"], f"{t:%Y%m%d-%H%M}-{cand['key'].replace(':', '_')}")
+        log("probando", cand["key"], round(cand["score"], 2))
+        if not dry:
+            db.event(day, LANG, "probado")
+        t0 = time.time()
+        try:
+            res, v = produce(cfg, cand, wd, dry)
+        except Exception:
+            log(traceback.format_exc()[-900:])
+            if not dry:
+                db.mark_used(cand["key"], LANG, "togi")
+                db.event(day, LANG, "error")
+            continue
+        if not dry:
+            db.mark_used(cand["key"], LANG, "togi")
+            db.add_moment("togi", cand.get("moment_ts"))
+        if not res or J.is_casino(cand, v):
+            log("descartado:", v.get("reason") or "casino")
+            if not dry:
+                db.event(day, LANG, "descartado")
+            continue
+        title, desc, caption = texts(cfg, cand, v)
+        mb = os.path.getsize(res["video"]) / 1e6
+        dur = media.probe(res["video"])["dur"]
+        n = hechos + 1
+        msg = (f"🎬 TOGI clip {n}/{d.get('per_day', 3)} · {t:%d %b}\n"
+               f"{v.get('category')} · score {v.get('score')} · {dur:.0f} s · {mb:.0f} MB · render {(time.time() - t0) / 60:.0f} min\n\n"
+               f"TikTok/IG:\n{caption}\n\nYouTube: {title}\n{desc.splitlines()[2] if len(desc.splitlines()) > 2 else ''}")
+        slug = "".join(ch for ch in (v.get("title") or "clip").lower().replace(" ", "_") if ch.isalnum() or ch == "_")[:40]
+        name = f"togi_{t:%Y%m%d}_{n}_{slug}.mp4"
+        if dry and not cfg["keys"].get("telegram_bot_token"):
+            log("dry-run: clip listo en", res["video"])
+            return
+        if tg_send_clip(cfg, res["video"], msg, name):
+            if not dry:
+                db.add_post(LANG, "telegram", "togi", title, name, cand["key"], day)
+                db.event(day, LANG, "entregado")
+            shutil.rmtree(wd, ignore_errors=True)
+        else:
+            notify.send(cfg, f"⚠️ TOGI: el clip {name} ({mb:.0f} MB) no se pudo mandar por Telegram. "
+                             f"Quedó en el servidor: {res['video']}")
+            if not dry:
+                db.event(day, LANG, "error")
+        return  # un clip por corrida
+    _cleanup(cfg)
+
+
+def _cleanup(cfg):
+    for d in os.listdir(cfg["workdir"]):
+        p = os.path.join(cfg["workdir"], d)
+        if d != "queue" and os.path.isdir(p) and time.time() - os.path.getmtime(p) > 86400:
+            shutil.rmtree(p, ignore_errors=True)
+
+
 def run_once(cfg, dry=False):
     t = C.now(cfg)
     if C.is_quiet(cfg, t):
         log("horario de silencio")
+        return
+    if delivery_mode(cfg):
+        run_deliver(cfg, dry)
+        _cleanup(cfg)
         return
     flush_queue(cfg, dry)
     day = t.strftime("%Y-%m-%d")
@@ -368,6 +477,8 @@ def maybe_report(cfg):
     ev = db.events_count(day, LANG)
     lines = [f"📊 TOGI clips · {day}",
              f"Revisados {ev.get('probado', 0)} · descartados {ev.get('descartado', 0)} · errores {ev.get('error', 0)}"]
+    if delivery_mode(cfg):
+        lines.append(f"Entregados por Telegram: {db.posts_today(LANG, 'telegram', day)}/{cfg['delivery'].get('per_day', 3)}")
     for p in PLATFORMS:
         if cfg["platforms"].get(p):
             lines.append(f"{p}: {db.posts_today(LANG, p, day)} publicados · {pending_count(p)} en cola")

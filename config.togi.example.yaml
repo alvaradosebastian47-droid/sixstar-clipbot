@@ -9,7 +9,14 @@ workdir: /opt/clipbot/work-togi
 tries_per_run: 3              # momentos que prueba por corrida
 clips_per_run: 1              # clips nuevos por corrida (el render usa CPU del mismo VPS que SIX STAR)
 queue_max_hours: 48           # un clip que no salió en 48 h se descarta
-telegram_send_video: false    # true = también manda el mp4 por Telegram
+telegram_send_video: false    # (modo cola) true = también manda el mp4 por Telegram
+
+# Modo entrega (9 dic): el bot NO publica en ninguna red. Hace 3 clips al día y los manda por Telegram como
+# documento; Sebastian les pone subtítulos en CapCut y los sube a mano. Quitar este bloque = modo cola/publicación.
+delivery:
+  mode: telegram
+  per_day: 3
+  min_minutes_between: 180   # ~1 clip cada 3 h dentro del horario (07:00-23:00)
 
 brand:
   name: Togiverse
@@ -27,7 +34,7 @@ brand:
   social_hashtags: "#togi #funny #mindset #mentality #edit"
 
 platforms:
-  youtube: true
+  youtube: false              # en modo entrega todo va apagado: él publica a mano
   tiktok: false               # true cuando el perfil de Upload-Post esté conectado
   instagram: false
 
@@ -63,7 +70,7 @@ youtube_source:
     - {name: TOGIEXTRAS, url: "https://www.youtube.com/@TOGIEXTRAS"}
 
 kick_source:
-  enabled: true
+  enabled: false              # todo lo de Kick es casino: no sirve para TikTok/IG
   channel: togi               # todo lo de Kick es casino -> solo YouTube
   min_clip_views: 150
   chat_peak_min_x: 3.0
@@ -102,9 +109,14 @@ edit:
   end_card_seconds: 0.8
   music_under_db: -10                  # música bajo la voz
   music_drop_db: 3                     # música en el drop
+  max_mb: 48                           # encode final en 2 pasadas para caber en Telegram (50 MB) sin pérdida visible
 
 # Biblioteca de b-roll para el montaje: tomas icónicas de su estilo de vida (las que usan las cuentas que pegan).
 # El montaje elige las que comparten tags con lo que dice TOGI. Sin biblioteca, usa otros picos del mismo video.
 # tags: money, cars, gym, travel, family, work
-broll: []
+broll:
+  - {video: "W3bQQGkIKWs", start: 332.0, tags: [gym, work]}     # A WEEK IN THE LIFE: TOGI sin camisa en el gym (ok)
+  - {video: "oeQ18oV-jlM", start: 498.5, tags: [cars, money]}   # Bugatti VS Tesla: TOGI manejando el Lambo (ok)
+  - {video: "1SXwy7M1dnk", start: 241.5, tags: [cars, money]}   # MOGGING MIAMI: TOGI con Ferrari roja de noche (ok)
+  - {video: "zEkFceI9A-Y", start: 1188.5, tags: [money]}        # ROAD TO $10M COMPLETE: sin camisa con cadena TOGI (ok)
 #  - {video: "VIDEO_ID", start: 312.5, tags: [cars, money]}
