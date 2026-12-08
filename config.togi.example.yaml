@@ -81,7 +81,7 @@ keys:
 # Si no hay canciones o falla, sale el clip simple.
 edit:
   enabled: true
-  aspect: "1:1"                        # 1080x1080 como @clipsoftogurt ("9:16" o "4:5" también sirven)
+  aspect: "1:1"                        # se exporta a 1440x1440 60 fps ("9:16" = 1440x2560, "4:5" = 1440x1800)
   music_dir: /opt/clipbot/music_togi   # mp3/m4a/wav, rotan por la menos usada. BPM y drop se detectan solos
   tracks:                              # drops que marcó Sebastian (8 dic), ajustados al golpe del beat más cercano
     - {file: dont_stop_the_music.mp3, bpm: 122.91, drop: 75.09}     # 1:15

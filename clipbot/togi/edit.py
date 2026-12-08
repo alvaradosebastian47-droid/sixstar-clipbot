@@ -25,11 +25,11 @@ from ..db import open_db
 from . import render
 
 W, H = 1080, 1920
-SIZES = {"1:1": (1080, 1080), "9:16": (1080, 1920), "4:5": (1080, 1350)}
+SIZES = {"1:1": (1440, 1440), "9:16": (1440, 2560), "4:5": (1440, 1800)}  # 1440: YouTube le da mejor códec y TikTok/IG reducen desde más nitidez
 
 
 def size_of(cfg):
-    return SIZES.get(str((cfg.get("edit") or {}).get("aspect", "1:1")), (1080, 1080))
+    return SIZES.get(str((cfg.get("edit") or {}).get("aspect", "1:1")), (1440, 1440))
 MFONT = os.path.join(ASSETS, "fonts", "Montserrat-ExtraBold.ttf")
 
 
