@@ -59,3 +59,24 @@ En `config.yaml`:
 - `judge.min_score`: qué tan estricto es el filtro.
 - `accounts.*.tiktok`: activa la publicación automática en TikTok.
 - `blocklist_creators`: creadores que no se usan (takedowns).
+
+## Segunda instancia: TOGI (clips reales de TOGI)
+
+Corre en el mismo VPS y la misma carpeta, con config, base de datos y servicio propios
+(`config.togi.yaml`, `togi.db`, `work-togi/`, `clipbot-togi.service`). Código en `clipbot/togi/`.
+
+- **Fuentes**: picos del heatmap ("momentos más repetidos", `yt-dlp -j`) de TOGI (@ShaneStoffer) y TOGIEXTRAS,
+  primero videos nuevos y luego el catálogo por vistas; Kick `togi` (clips del día y picos de chat).
+- **Formato**: 9:16 que sigue la cara (cámara quieta dentro de una zona central, paneo suave, corte directo en
+  cambios de toma), subtítulos grandes palabra por palabra, marca TOGIVERSE discreta.
+- **Juez**: momento que se entienda solo, gancho al inicio (puede recortar hasta 6 s), cero promoción de casino,
+  nada de podcasts de terceros.
+- **Rutas**: casino (y todo lo de Kick) solo a YouTube; TikTok/IG solo `social_categories`.
+- **Ritmo**: cola de publicación; YouTube 4/día, TikTok 2/día con 3 h entre posts, IG 3/día.
+
+```bash
+cd /opt/clipbot && git pull && bash deploy/install_togi.sh
+nano config.togi.yaml
+CLIPBOT_CONFIG=config.togi.yaml CLIPBOT_DB=togi.db .venv/bin/python -m clipbot.togi.main --once --dry-run
+systemctl enable --now clipbot-togi && journalctl -u clipbot-togi -f
+```

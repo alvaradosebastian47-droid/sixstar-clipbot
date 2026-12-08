@@ -1,7 +1,10 @@
 config.yaml
+config.togi.yaml
+yt_cookies.txt
 client_secret.json
 *.db
 .venv/
 work/
 __pycache__/
 assets/models/
+client_secret_togi.json

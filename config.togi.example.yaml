@@ -1,0 +1,73 @@
+# TOGI ClipBot — configuración (segunda instancia, mismo servidor que SIX STAR)
+# Copia a config.togi.yaml y llena las claves. config.togi.yaml NUNCA se sube a GitHub.
+
+timezone: America/Costa_Rica
+quiet_hours: [23, 7]          # no se publica entre 23:00 y 07:00
+interval_minutes: 20
+report_hour: 22
+workdir: /opt/clipbot/work-togi
+tries_per_run: 3              # momentos que prueba por corrida
+clips_per_run: 1              # clips nuevos por corrida (el render usa CPU del mismo VPS que SIX STAR)
+queue_max_hours: 48           # un clip que no salió en 48 h se descarta
+telegram_send_video: false    # true = también manda el mp4 por Telegram
+
+brand:
+  name: Togiverse
+  handle: "TOGIVERSE"                   # marca de agua (arriba a la derecha). YT @togiverse.clipss · TikTok @togiversee
+  logo: ""                              # p. ej. assets/logos/logo_togiverse_1024.png (PENDIENTE)
+  accent: [255, 200, 0]                 # color de la palabra activa en subtítulos (PENDIENTE: color de marca)
+  opacity: 0.75
+  uploadpost_user: togiverse            # perfil de Upload-Post con el TikTok y el IG conectados
+  hashtags: "#togi #shanestoffer #togiverse"
+  disclaimer: "Clips of TOGI (Shane Stoffer). Subscribe to TOGI: youtube.com/@ShaneStoffer"
+  tags: [TOGI, Shane Stoffer, TOGI clips, Togiverse]
+
+platforms:
+  youtube: true
+  tiktok: false               # true cuando el perfil de Upload-Post esté conectado
+  instagram: false
+
+# Casino SIEMPRE va solo a YouTube. TikTok/IG solo reciben estas categorías del juez:
+social_categories: [lifestyle, gym, humor, travel, family, cars]
+
+limits:
+  youtube:   {per_day: 4, min_minutes_between: 150}
+  tiktok:    {per_day: 2, min_minutes_between: 180}   # en SIX STAR, 9 de golpe = cuenta en 0 vistas
+  instagram: {per_day: 3, min_minutes_between: 180}
+
+judge:
+  model: claude-sonnet-5-5
+  min_score: 7
+
+clip:
+  before: [6, 25]             # el corte empieza en una pausa 6-25 s antes del pico
+  after: [2, 8]               # y termina en una pausa 2-8 s después
+  min_seconds: 15
+  max_seconds: 50
+  fetch_before: 45            # segundos que se bajan antes/después del pico del heatmap
+  fetch_after: 25
+  subs: true                  # subtítulos grandes palabra por palabra
+
+youtube_source:
+  cookies: ""                 # /opt/clipbot/yt_cookies.txt si YouTube pide "no eres un bot" desde el VPS
+  scan_videos: 60             # videos que mira por canal
+  new_videos: 3               # los N más nuevos de cada canal van primero (x2 de prioridad)
+  videos_per_run: 2           # videos a los que se les pide el heatmap por corrida
+  peaks_per_video: 4
+  channels:
+    - {name: TOGI, url: "https://www.youtube.com/@ShaneStoffer"}
+    - {name: TOGIEXTRAS, url: "https://www.youtube.com/@TOGIEXTRAS"}
+
+kick_source:
+  enabled: true
+  channel: togi               # todo lo de Kick es casino -> solo YouTube
+  min_clip_views: 150
+  chat_peak_min_x: 3.0
+
+keys:
+  anthropic_api_key: ""
+  uploadpost_api_key: ""
+  telegram_bot_token: ""      # puede ser el mismo bot de SIX STAR
+  telegram_chat_id: ""
+  youtube:
+    togi: {client_id: "", client_secret: "", refresh_token: ""}   # proyecto de Google Cloud PROPIO
