@@ -22,7 +22,7 @@ import traceback
 from .. import config as C, db, media, notify
 from ..db import open_db
 from ..publish import youtube, uploadpost
-from . import sources, judge as J, render, edit
+from . import sources, judge as J, render, edit, transcribe as TR
 
 LANG = "togi"  # clave de "idioma" en las tablas compartidas de db.py
 PLATFORMS = ("youtube", "tiktok", "instagram")
@@ -135,26 +135,31 @@ def produce(cfg, cand, wd, dry):
     k = cfg["clip"]
     e = cfg.get("edit") or {}
     use_edit = bool(e.get("enabled") and cand["kind"] == "heatmap" and cand.get("heatmap"))
-    lo, hi = (e.get("min_talk_seconds", 10), e.get("max_talk_seconds", 17)) if use_edit \
+    lo, hi = (e.get("min_talk_seconds", 15), e.get("max_talk_seconds", 28)) if use_edit \
         else (k["min_seconds"], k["max_seconds"])
-    ss, to, transcript = media.speech_bounds(src, peak_t, before=tuple(k["before"]), after=tuple(k["after"]),
-                                             lang="en", min_len=lo, max_len=hi)
-    shots = media.frames(src, [ss + 0.5, ss + (to - ss) * 0.4, max(ss, peak_t), max(ss, to - 1)],
-                         os.path.join(wd, "fr"))
+    # transcripción por oraciones: el juez elige inicio (la tesis o la cifra) y fin (el remate)
+    sents = TR.sentences(src)
+    dur = media.probe(src)["dur"]
+    shots = media.frames(src, [max(0, min(dur - 0.5, peak_t + d)) for d in (-12, -4, 0, 6)], os.path.join(wd, "fr"))
     if dry and not cfg["keys"].get("anthropic_api_key"):
-        v = {"score": 10, "reason": "prueba sin juez", "category": "lifestyle", "casino_visible": False,
-             "hook_start": 0, "title": "togi test clip 🔥", "question": "thoughts?",
-             "caption": "togi when the gym bro said he was natty"}
+        s0 = sents[0][0] if sents else 0.0
+        v = {"score": 10, "reason": "prueba sin juez", "category": "mindset", "casino_visible": False,
+             "start": s0, "end": min(dur, s0 + lo), "title": "Be grateful", "yt_title": "togi test clip 🔥",
+             "tags": ["money", "cars", "work"], "question": "thoughts?"}
     else:
-        v = J.judge(cfg, shots, transcript, cand["context"])
+        v = J.judge(cfg, shots, TR.as_text(sents), cand["context"], lo, hi)
     if v.get("score", 0) < cfg["judge"]["min_score"]:
         return None, v
-    if v["hook_start"] and to - (ss + v["hook_start"]) >= lo * 0.8:
-        ss = round(ss + v["hook_start"], 2)
+    ss, to = TR.snap(sents, v["start"], v["end"])
+    to = min(dur, to + 0.25)  # aire tras la última palabra
+    if not (lo - 3 <= to - ss <= hi + 3):
+        return None, {"score": 0, "reason": f"duración {to - ss:.1f} s fuera de {lo}-{hi} s"}
+    v["start"], v["end"] = ss, to
     plats = targets(cfg, cand, v)
     rc = {"dir": wd, "src": src, "ss": ss, "to": to, "accent": cfg["brand"]["accent"], "brand": cfg["brand"],
           "subs": (e.get("subs", True) if use_edit else cfg["clip"].get("subs", True)), "lang": "en",
-          "subs_style": e.get("subs_style", "gradient") if use_edit else "ass",
+          "subs_style": "gradient" if use_edit and e.get("subs_style", "capcut_negative") != "ass" else "ass",
+          "subs_font_style": e.get("subs_style", "capcut_negative"),
           "size": edit.size_of(cfg) if use_edit else (1080, 1920),
           "out": "talk.mp4" if use_edit else "clip_togi.mp4"}
     out = render.render(rc)
@@ -164,7 +169,8 @@ def produce(cfg, cand, wd, dry):
         except Exception:
             log("edit falló, se publica el clip simple:", traceback.format_exc()[-500:])
             out = shutil.copy(out, os.path.join(wd, "clip_togi.mp4"))
-    thumb = media.frames(out, [min(max(0.5, peak_t - ss), to - ss - 0.5)], os.path.join(wd, "th"), width=1080)[0]
+    thumb = media.frames(out, [min(max(0.5, peak_t - ss), max(0.5, to - ss - 0.5))], os.path.join(wd, "th"),
+                         width=1080)[0]
     return {"video": out, "thumb": thumb, "verdict": v, "plats": plats}, v
 
 
@@ -189,16 +195,19 @@ def make_edit(cfg, cand, wd, talk, ss, to, v, plats, dry):
             log("corte", i, ex)
     if len(cuts) < 3:
         raise RuntimeError("muy pocos cortes para el montaje")
-    # a TikTok/IG no puede ir ni un cuadro de casino: el juez revisa cada corte
-    if set(plats) - {"youtube"} and not (dry and not cfg["keys"].get("anthropic_api_key")):
+    # el juez revisa cada corte: fuera casino (si va a TikTok/IG), negro, anuncios y relleno; y lo etiqueta
+    if not (dry and not cfg["keys"].get("anthropic_api_key")):
         fr = [media.frames(p, [s + 0.6], os.path.join(wd, f"mf{i}"))[0] for i, (p, s) in enumerate(cuts)]
-        bad = J.check_cuts(cfg, fr)
-        cuts = [c for i, c in enumerate(cuts) if i not in bad]
-        log(f"montaje: {len(bad)} cortes quitados por el juez")
+        ok = J.check_cuts(cfg, fr, allow_casino=not (set(plats) - {"youtube"}))
+        want = set(v.get("tags") or [])
+        # primero las tomas que prueban lo que dice (mismos tags), luego otras de estilo de vida
+        order = sorted(ok, key=lambda i: (-len(want & set(ok[i])), i))
+        log(f"montaje: {len(cuts) - len(ok)} cortes quitados, {sum(1 for i in ok if want & set(ok[i]))} con tags {sorted(want)}")
+        cuts = [cuts[i] for i in order[:e.get("montage_shots", 5)]]
         if len(cuts) < 3:
-            raise RuntimeError("muy pocos cortes aptos para TikTok/IG")
+            raise RuntimeError("muy pocas tomas aptas para el montaje")
     fps = min(60, round(media.probe(talk)["fps"])) or 30
-    out = edit.build(cfg, wd, talk, cuts, track, v.get("caption") or "", fps)
+    out = edit.build(cfg, wd, talk, cuts, track, v.get("title") or "", fps)
     if not dry:
         edit.mark_used(track["file"])
     return out
@@ -212,17 +221,21 @@ def targets(cfg, cand, v):
     return [p for p in PLATFORMS if cfg["platforms"].get(p) and (p == "youtube" or v.get("category") in ok)]
 
 
+CAT_TAGS = {"mindset": "#mindset #mentality", "money_story": "#money #mindset", "funny": "#funny #podcast",
+            "human": "#wholesome #friendship", "transformation": "#gym #transformation", "debate": "#debate #podcast"}
+
+
 def texts(cfg, cand, v):
     b = cfg["brand"]
-    title = v["title"]
+    title = v.get("yt_title") or v["title"]
     if cand["kind"] == "heatmap":
         src = f"Full video: https://youtu.be/{cand['video_id']} ({cand['channel']})"
     else:
         src = "From TOGI's live stream."
     desc = f"{title}\n\n{src}\n{b.get('disclaimer', '')}\n\n{b.get('hashtags', '')}".strip()
-    # TikTok/IG: frase corta + emojis + tag de TOGI + hashtags (formato de las páginas de edits que funcionan)
-    caption = f"{v.get('post_text') or title} {b.get('post_emojis', '')} {b.get('social_tag', '')}\n" \
-              f"{b.get('social_hashtags') or b.get('hashtags', '')}"
+    # TikTok/IG: título de 2-6 palabras + emojis + @TOGI #togi #edit + 2 hashtags de la categoría
+    caption = f"{v['title']} {b.get('post_emojis', '')}\n{b.get('social_tag', '@TOGI')} #togi #edit " \
+              f"{CAT_TAGS.get(v.get('category'), '#mindset #mentality')}"
     return title, desc, "\n".join(" ".join(ln.split()) for ln in caption.splitlines()).strip()
 
 

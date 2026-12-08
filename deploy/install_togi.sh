@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 .venv/bin/pip install -q -U yt-dlp   # el heatmap y las descargas de YouTube necesitan yt-dlp al día
+# serif de los subtítulos (Playfair Display, variable; el bot usa el peso Black)
+[ -f assets/fonts/PlayfairDisplay-Variable.ttf ] || curl -fsSL -o assets/fonts/PlayfairDisplay-Variable.ttf \
+  "https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf"
 [ -f config.togi.yaml ] || cp config.togi.example.yaml config.togi.yaml
 mkdir -p /opt/clipbot/work-togi /opt/clipbot/music_togi
 cp deploy/clipbot-togi.service /etc/systemd/system/clipbot-togi.service

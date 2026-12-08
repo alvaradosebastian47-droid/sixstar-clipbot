@@ -222,7 +222,64 @@ def _grad_text(text, W, size=86, top=(47, 123, 255), bottom=(255, 255, 255), str
     return out
 
 
-def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2):
+SERIF = next((p for p in (os.path.join(ASSETS, "fonts", "PlayfairDisplay-Variable.ttf"),
+                           os.path.join(ASSETS, "fonts", "PlayfairDisplay-Black.woff")) if os.path.exists(p)), None)
+
+
+def _serif_blue(text, W, H, scale=1.0, seed=0):
+    """Estilo @clipsoftogurt: serif Didone (Playfair Display Black), relleno azul con degradado #2B6CB0 -> #8FE0FF
+    y textura suave tipo agua, glow claro fino, sombra oscura leve, sin borde duro. Letras de ~5 % del alto."""
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
+    size = int(H * 0.05 / 0.72 * scale)  # altura de mayúscula ~72 % del tamaño de fuente
+    if SERIF:
+        f = ImageFont.truetype(SERIF, size)
+        try:
+            f.set_variation_by_name("Black")
+        except Exception:
+            pass
+    else:
+        f = ImageFont.truetype(os.path.join(ASSETS, "fonts", "Montserrat-ExtraBold.ttf"), int(size * 0.9))
+    pad = 16
+    tw, th = int(f.getlength(text)) + 2 * pad, int(size * 1.5) + 2 * pad
+    mask = Image.new("L", (tw, th), 0)
+    ImageDraw.Draw(mask).text((pad, pad), text, font=f, fill=255)
+    bb = mask.getbbox() or (0, 0, tw, th)
+    rng = np.random.default_rng(seed)
+    # degradado vertical + textura de baja frecuencia (manchas claras/oscuras)
+    yy = np.clip((np.arange(th)[:, None] - bb[1]) / max(1, bb[3] - bb[1]), 0, 1)
+    top, bot = np.array([0x2B, 0x6C, 0xB0], float), np.array([0x8F, 0xE0, 0xFF], float)
+    col = top + (bot - top) * yy[..., None]
+    noise = Image.fromarray((rng.random((max(2, th // 12), max(2, tw // 12))) * 255).astype(np.uint8))
+    noise = np.asarray(noise.resize((tw, th), Image.BICUBIC), float) / 255 - 0.5
+    col = np.clip(col * (1 + 0.35 * noise[..., None]) + 40 * noise[..., None], 0, 255)
+    fill = Image.fromarray(np.dstack([col.astype(np.uint8), np.asarray(mask)]), "RGBA")
+    glow = mask.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(3))
+    shadow = mask.filter(ImageFilter.GaussianBlur(6))
+    out = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    out.paste((0, 0, 0, 255), (3, 4, tw, th), shadow.point(lambda v: int(v * 0.35)).crop((0, 0, tw - 3, th - 4)))
+    out.alpha_composite(Image.merge("RGBA", (*[Image.new("L", (tw, th), 245)] * 3, glow.point(lambda v: int(v * 0.6)))))
+    out.alpha_composite(fill)
+    return out
+
+
+def _capcut_mask(text, W, H, scale=1.0):
+    """Máscara (blanco sobre transparente) de UNA palabra grande en sans muy gruesa. El render la rellena con el
+    mismo video en negativo, desaturado y aclarado hacia azul claro (estilo CapCut que mandó Sebastian)."""
+    from PIL import Image, ImageDraw, ImageFont
+    fp = os.path.join(ASSETS, "fonts", "Montserrat-ExtraBold.ttf")
+    size = int(W * 0.30 * scale)               # 3 letras ~ 65 % del ancho
+    f = ImageFont.truetype(fp, size)
+    while f.getlength(text) > W * 0.88 * scale and size > 40:
+        size -= 6
+        f = ImageFont.truetype(fp, size)
+    tw, th = int(f.getlength(text)) + 20, int(size * 1.25) + 20
+    im = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    ImageDraw.Draw(im).text((10, 10), text, font=f, fill=(255, 255, 255, 255))
+    bb = im.getbbox()
+    return im.crop(bb) if bb else im
+
+
+def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2, style="gradient"):
     """Subtítulos palabra por palabra estilo edits de TOGI: centro, MAYÚSCULAS, degradado azul->blanco, sin caja,
     groserías censuradas. Se arma un video con transparencia (una imagen por grupo de palabras)."""
     from PIL import Image
@@ -235,6 +292,8 @@ def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2
     os.makedirs(sd, exist_ok=True)
     blank = os.path.join(sd, "blank.png")
     Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(blank)
+    if style in ("serif_blue", "capcut_negative"):
+        max_words, center_y = 1, 0.52
     # grupos de 1-2 palabras; una pausa corta el grupo
     groups, i = [], 0
     while i < len(words):
@@ -256,13 +315,20 @@ def subs_gradient(wav, lang, out_mov, W, H, fps, dur, center_y=0.55, max_words=2
         if st > t:
             lines += [f"file '{blank}'", f"duration {st - t:.3f}"]
         txt = " ".join(censor(re.sub(r"[^\w'*!?.,$%-]", "", w.word.strip())).upper() for w in g).strip()
-        im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        if txt:
-            ti = _grad_text(txt, W)
-            im.alpha_composite(ti, ((W - ti.width) // 2, int(H * center_y - ti.height / 2)))
-        p = os.path.join(sd, f"s{n:03d}.png")
-        im.save(p)
-        lines += [f"file '{p}'", f"duration {en - st:.3f}"]
+        if style in ("serif_blue", "capcut_negative"):
+            txt = txt.strip(".,!?")
+        # "pop" de entrada: 80 % -> 100 % en 3 cuadros
+        steps = [0.8, 0.87, 0.94, 1.0] if style in ("serif_blue", "capcut_negative") and en - st > 4 / fps else [1.0]
+        for j, sc in enumerate(steps):
+            im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            if txt:
+                ti = _serif_blue(txt, W, H, sc, seed=n) if style == "serif_blue" else \
+                    _capcut_mask(txt, W, H, sc) if style == "capcut_negative" else _grad_text(txt, W)
+                im.alpha_composite(ti, ((W - ti.width) // 2, int(H * center_y - ti.height / 2)))
+            p = os.path.join(sd, f"s{n:03d}_{j}.png")
+            im.save(p)
+            d_ = 1 / fps if j < len(steps) - 1 else (en - st) - (len(steps) - 1) / fps
+            lines += [f"file '{p}'", f"duration {d_:.4f}"]
         t = en
     if t < dur:
         lines += [f"file '{blank}'", f"duration {dur - t:.3f}"]
@@ -300,8 +366,16 @@ def render(c):
         wav = os.path.join(o, "sub.wav")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-t", str(dur), "-i", src, "-ac", "1",
                         "-ar", "16000", wav], check=True)
-        mov = subs_gradient(wav, c.get("lang", "en"), os.path.join(o, "subs.mov"), W, H, fps, dur)
-        extra_in, subov = ["-i", mov], "[vs];[vs][2:v]overlay=0:0:eof_action=pass"
+        st_ = c.get("subs_font_style", "capcut_negative")
+        mov = subs_gradient(wav, c.get("lang", "en"), os.path.join(o, "subs.mov"), W, H, fps, dur, style=st_)
+        extra_in = ["-i", mov]
+        if st_ == "capcut_negative":
+            # letras = el mismo cuadro en negativo, sin color, aclarado y con tinte azul claro (sin borde ni sombra)
+            subov = ("[vs];[vs]split[vx][vy];[vy]negate,hue=s=0,colorchannelmixer=rr=0.80:gg=0.91:bb=1.0,"
+                     "eq=brightness=0.05:contrast=0.92[neg];[2:v]format=rgba,alphaextract[mk];"
+                     "[neg][mk]alphamerge[txt];[vx][txt]overlay=0:0:eof_action=pass")
+        else:
+            subov = "[vs];[vs][2:v]overlay=0:0:eof_action=pass"
     elif c.get("subs", True):
         wav = os.path.join(o, "sub.wav")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(ss), "-t", str(dur), "-i", src, "-ac", "1",
@@ -314,7 +388,7 @@ def render(c):
                         "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
                        capture_output=True, text=True).stderr
     m = json.loads(r[r.rfind("{"):r.rfind("}") + 1])
-    ln = (f"loudnorm=I=-14:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
+    ln = "anull" if "inf" in str(m.get("input_i")) else (f"loudnorm=I=-14:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
           f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
     fc = (f"[0:v]setpts=PTS-STARTPTS,fps={fps},crop={crop_w}:{crop_h}:'{xexpr}':{(sh - crop_h) // 2},"
           f"scale={W}:{H}:flags=lanczos,unsharp=5:5:0.4:5:5:0.0,setsar=1[v0];"

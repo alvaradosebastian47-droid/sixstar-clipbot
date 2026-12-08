@@ -39,8 +39,11 @@ def _pcm(path, sr=11025, ss=0, t=None):
     return np.frombuffer(subprocess.run(cmd, capture_output=True).stdout, np.int16).astype(np.float32) / 32768
 
 
-def analyze(path, sr=11025):
-    """(bpm, drop_s): BPM por autocorrelación del onset; drop = mayor subida de energía sostenida tras 8 s."""
+def analyze(path, sr=11025, search=None):
+    """(bpm, drop_s): BPM por autocorrelación del onset; drop = mayor subida de energía sostenida.
+
+    El drop se busca donde antes hay al menos 18 s de música (no silencio ni diálogo de videoclip),
+    para que la parte hablada tenga canción de fondo reconocible. `search` = (desde, hasta) en s para fijarlo a mano."""
     a = _pcm(path, sr)
     hop = 256
     n = len(a) // hop
@@ -55,20 +58,22 @@ def analyze(path, sr=11025):
     ac = np.correlate(nov, nov, "full")[len(nov) - 1:]
     lags = np.arange(len(ac))
     bpm_of = lambda L: 60 * fps / L
-    ok = (lags > 0) & (bpm_of(np.maximum(lags, 1)) >= 70) & (bpm_of(np.maximum(lags, 1)) <= 180)
+    ok = (lags > 0) & (bpm_of(np.maximum(lags, 1)) >= 85) & (bpm_of(np.maximum(lags, 1)) <= 145)
     L = int(lags[ok][np.argmax(ac[ok])])
     if 0 < L < len(ac) - 1:  # interpolación parabólica: el lag real casi nunca es entero
         y0, y1, y2 = ac[L - 1], ac[L], ac[L + 1]
         den = y0 - 2 * y1 + y2
         L = L + (0.5 * (y0 - y2) / den if den else 0)
     bpm = float(bpm_of(L))
-    if bpm < 90:
-        bpm *= 2  # los edits van a doble tiempo
     # drop: ventana de 1 s cuya energía sube más respecto de los 4 s anteriores, y se sostiene 3 s
     win = int(fps)
     sm = np.convolve(e, np.ones(win) / win, "same")
     best, drop = -1, 8.0
-    for i in range(int(8 * fps), len(sm) - int(3 * fps)):
+    loud = np.percentile(sm, 90)
+    a_, b_ = search or (18, len(sm) / fps - 3)
+    for i in range(int(a_ * fps), min(len(sm) - int(3 * fps), int(b_ * fps))):
+        if search is None and sm[max(0, i - int(18 * fps)):i].min() < 0.08 * loud:
+            continue  # antes del drop hay silencio o diálogo: no sirve de fondo
         before = sm[max(0, i - int(4 * fps)):i].mean()
         after = sm[i:i + int(3 * fps)].mean()
         r = after / before
@@ -118,7 +123,7 @@ def mark_used(f):
 
 
 # ---------------------------------------------------------------- cortes del montaje
-def pick_cut_times(heatmap, avoid, n, min_gap=40, duration=None):
+def pick_cut_times(heatmap, avoid, n, min_gap=25, duration=None):
     """Segundos de los momentos más repetidos del video fuera de la parte hablada `avoid` (a, b)."""
     pts = sorted(((h["start_time"] + h["end_time"]) / 2, h["value"]) for h in heatmap or [])
     lo = max(30.0, (duration or 0) * 0.02)
@@ -199,6 +204,16 @@ def caption_png(text, out, accent=(255, 200, 0), y=440, end_card=False, brand="T
     return out
 
 
+def lufs(path, ss=0.0, t=None):
+    """Sonoridad integrada (LUFS) de un tramo; -70 si es silencio."""
+    import re
+    cmd = ["ffmpeg", "-hide_banner", "-ss", str(ss)] + (["-t", str(t)] if t else []) + \
+          ["-i", path, "-af", "ebur128", "-f", "null", "-"]
+    r = subprocess.run(cmd, capture_output=True, text=True).stderr
+    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", r)
+    return float(m[-1]) if m else -70.0
+
+
 # ---------------------------------------------------------------- armado
 def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
     """talk_mp4: parte hablada ya renderizada (1080x1920, voz a -14 LUFS). cuts: [(archivo, ss)] para el montaje.
@@ -257,17 +272,23 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=30):
     vol = (f"volume='if(lt(t,{R:.3f}),{under:.4f},if(lt(t,{T:.3f}),{under:.4f}+({drop_g:.4f}-{under:.4f})*"
            f"pow((t-{R:.3f})/{max(0.01, T - R):.3f},2),{drop_g:.4f}))':eval=frame")
     fade_out = total - 0.6
-    af = (f"[1:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11,"
+    # ganancias lineales (sin compresor): la canción se lleva a -14 LUFS y la voz ya viene a -14 LUFS
+    mg = -14 - lufs(track["file"], max(0, mstart), total)
+    af = (f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={mg:.2f}dB,"
           f"adelay={delay_ms}|{delay_ms},atrim=0:{total:.3f},asetpts=PTS-STARTPTS,{vol},"
           f"afade=t=out:st={fade_out:.3f}:d=0.6[m];"
           f"[0:a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur={total:.3f}[v];"
-          f"[v][m]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89,"
-          f"loudnorm=I=-14:TP=-1.5:LRA=11,atrim=0:{total:.3f}[a]")
-    out = os.path.join(wd, "clip_togi.mp4")
+          f"[v][m]amix=inputs=2:duration=longest:normalize=0,atrim=0:{total:.3f}[a]")
+    mix = os.path.join(wd, "mix.wav")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", talk_mp4, "-ss", f"{max(0, mstart):.3f}", "-i", track["file"],
-                    "-i", vid, "-filter_complex", af, "-map", "2:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac",
-                    "-b:a", "256k", "-ar", "48000", "-t", f"{total:.3f}", "-movflags", "+faststart", out],
-                   check=True, timeout=1200)
+                    "-filter_complex", af, "-map", "[a]", "-c:a", "pcm_f32le", mix], check=True, timeout=1200)
+    # master a -14 LUFS con ganancia fija (se conserva el salto del drop) + limitador de picos
+    g = -14 - lufs(mix)
+    out = os.path.join(wd, "clip_togi.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", vid, "-i", mix, "-filter_complex",
+                    f"[1:a]volume={g:.2f}dB,alimiter=limit=0.84:level=disabled[a]", "-map", "0:v", "-map", "[a]",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", f"{total:.3f}",
+                    "-movflags", "+faststart", out], check=True, timeout=1200)
     with open(os.path.join(wd, "edit.json"), "w") as f:
         json.dump({"talk": T, "montage": M, "track": track, "cuts": [(s, d) for (_, s), d in segs]}, f)
     return out

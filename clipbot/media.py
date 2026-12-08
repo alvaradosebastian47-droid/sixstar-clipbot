@@ -57,6 +57,8 @@ def _faces(img):
         det = cv2.FaceDetectorYN.create(YUNET, "", (W, H), 0.6, 0.3, 5000)
         _, f = det.detect(bgr)
         return [] if f is None else [(r[0], r[1], r[2], r[3], r[-1]) for r in f]
+    if not hasattr(cv2, "CascadeClassifier"):  # OpenCV 5 ya no trae Haar: sin modelo YuNet no hay caras
+        return []
     cas = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     return [(x, y, w, h, 1.0) for x, y, w, h in cas.detectMultiScale(g, 1.1, 6, minSize=(40, 40))]
