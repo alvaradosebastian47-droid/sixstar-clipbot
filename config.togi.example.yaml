@@ -89,7 +89,7 @@ edit:
     - {file: last_friday_night.mp3, bpm: 126, drop: 37.77}          # 0:38
   min_talk_seconds: 15                 # TOGI hablando en una sola toma: arranca en la tesis/cifra, corta en el remate
   max_talk_seconds: 28
-  subs: true                           # palabra por palabra solo en la parte hablada (el montaje va limpio)
+  subs: false                          # Sebastian pone los subtítulos él mismo en CapCut (8 dic)
   subs_style: capcut_negative          # estilo CapCut de Sebastian: 1 palabra grande, sans muy gruesa, las letras muestran
                                        # el video en negativo aclarado azul claro, sin borde. Otros: serif_blue, gradient, ass
   top_caption: false                   # frase fija arriba (las páginas que funcionan no la usan)

@@ -157,7 +157,7 @@ def produce(cfg, cand, wd, dry):
     v["start"], v["end"] = ss, to
     plats = targets(cfg, cand, v)
     rc = {"dir": wd, "src": src, "ss": ss, "to": to, "accent": cfg["brand"]["accent"], "brand": cfg["brand"],
-          "subs": (e.get("subs", True) if use_edit else cfg["clip"].get("subs", True)), "lang": "en",
+          "subs": (e.get("subs", False) if use_edit else cfg["clip"].get("subs", True)), "lang": "en",
           "subs_style": "gradient" if use_edit and e.get("subs_style", "capcut_negative") != "ass" else "ass",
           "subs_font_style": e.get("subs_style", "capcut_negative"),
           "size": edit.size_of(cfg) if use_edit else (1080, 1920),
