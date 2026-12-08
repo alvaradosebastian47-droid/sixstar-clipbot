@@ -94,9 +94,10 @@ edit:
                                        # el video en negativo aclarado azul claro, sin borde. Otros: serif_blue, gradient, ass
   top_caption: false                   # frase fija arriba (las páginas que funcionan no la usan)
   cuts: 10                             # candidatos que se bajan; el juez deja 3-5 que prueban lo que dice (tags)
-  montage_shots: 5
-  montage_seconds: 5                   # montaje de 4-6 s
-  beat_pattern: [2]                    # 2 beats por toma (~1 s a 123-134 BPM)
+  montage_shots: 4                     # 3-4 tomas de la biblioteca de b-roll
+  montage_seconds: 5.5                 # montaje de 5-6 s
+  beat_pattern: [3]                    # 3 beats por toma (~1,4 s a 123-134 BPM)
+  montage_categories: [mindset, money_story]   # chistes y otros cortan en el remate, sin montaje
   end_card: true                       # tarjeta TOGIVERSE al final
   end_card_seconds: 0.8
   music_under_db: -10                  # música bajo la voz

@@ -232,7 +232,7 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=None):
     # montaje de `montage_seconds` (5-7 s en los edits que funcionan), redondeado a beats
     total_beats = e.get("montage_beats") or max(4, round(e.get("montage_seconds", 6) / beat))
     segs, acc, k = [], 0, 0
-    while acc < total_beats and cuts:
+    while acc < total_beats and cuts and e.get("montage", True):
         nb = min(pattern[k % len(pattern)], total_beats - acc)
         segs.append((cuts[k % len(cuts)], nb * beat))
         acc += nb
@@ -263,7 +263,7 @@ def build(cfg, wd, talk_mp4, cuts, track, caption, fps=None):
                    check=True, timeout=1200)
     lst = os.path.join(wd, "concat.txt")
     with open(lst, "w") as f:
-        for p in [talkv] + parts + ends:
+        for p in [talkv] + parts + ends:  # sin montaje: habla + tarjeta
             f.write(f"file '{p}'\n")
     vid = os.path.join(wd, "video_only.mp4")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", vid],

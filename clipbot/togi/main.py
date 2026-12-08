@@ -181,6 +181,12 @@ def make_edit(cfg, cand, wd, talk, ss, to, v, plats, dry):
     track = edit.pick_track(cfg, T)
     if not track:
         raise RuntimeError(f"no hay canciones en {e.get('music_dir')}")
+    # sin montaje si el clip no es de mentalidad o dinero: los chistes/remates cortan ahí (4 de 7 virales)
+    if v.get("category") not in e.get("montage_categories", ["mindset", "money_story"]):
+        out = edit.build(cfg, wd, talk, [], track, v.get("title") or "", render.BASE_FPS)
+        if not dry:
+            edit.mark_used(track["file"])
+        return out
     # 1) biblioteca de b-roll etiquetada (tomas icónicas de su estilo de vida que prueban lo que dice)
     lib = broll_for(cfg, v.get("tags") or [], wd)
     if len(lib) >= 3:
