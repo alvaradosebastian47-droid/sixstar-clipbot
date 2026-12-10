@@ -16,6 +16,12 @@ def probe(path):
             "dur": float(d["format"]["duration"])}
 
 
+def probe_audio_dur(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                       capture_output=True, text=True)
+    return float(r.stdout.strip() or 0)
+
+
 def frames(path, times, out_dir, width=720):
     os.makedirs(out_dir, exist_ok=True)
     outs = []

@@ -143,7 +143,17 @@ fc=(f"[0:v]setpts=PTS-STARTPTS,{I}null[s0];{BL}[s{NB}]split=2[a][b];"
     f"[b]crop={gw}:{gh}:{gx}:{gy},scale=1080:{GH}:flags=lanczos,unsharp=5:5:0.5:5:5:0.0,eq=saturation=1.05:contrast=1.03[g];"
     f"color=black:s=1080x1920:r=60:d={dur}[bk];[bk][cam]overlay=0:0[v0];[v0][g]overlay=0:{SEAM}[v1];[v1][1:v]overlay=0:0{SUBF},format=yuv420p[vout];"
     f"[0:a]{ln_},aresample=48000,aformat=channel_layouts=stereo[aout]")
-cmd=["ffmpeg","-v","error","-y","-ss",str(ss),"-t",str(dur),"-i",src,"-loop","1","-i",o+"/ov5.png","-filter_complex",fc,"-map","[vout]","-map","[aout]","-t",str(dur),"-r","60",
+# --- narración del canal al inicio (opcional: "narration": mp3, "narration_dur": s) ---
+# el audio del clip baja al 22 % mientras habla el narrador y vuelve en 0,4 s
+NARR=c.get("narration")
+if NARR and os.path.exists(NARR):
+    nd=round(float(c.get("narration_dur",3))+0.2,3)
+    duck=f"volume='if(lt(t,{nd}),0.22,if(lt(t,{nd}+0.4),0.22+0.78*(t-{nd})/0.4,1))':eval=frame"
+    fc=fc.replace(f"[0:a]{ln_},aresample=48000,aformat=channel_layouts=stereo[aout]",
+        f"[0:a]{ln_},aresample=48000,aformat=channel_layouts=stereo,{duck}[ca];"
+        f"[2:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-13:TP=-1.5,adelay=150|150[na];"
+        f"[ca][na]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[aout]")
+cmd=["ffmpeg","-v","error","-y","-ss",str(ss),"-t",str(dur),"-i",src,"-loop","1","-i",o+"/ov5.png"]+(["-i",NARR] if NARR and os.path.exists(NARR) else [])+["-filter_complex",fc,"-map","[vout]","-map","[aout]","-t",str(dur),"-r","60",
  "-c:v","libx264","-profile:v","high","-pix_fmt","yuv420p","-preset",c.get("preset","slow"),"-crf",str(c.get("crf",12)),"-maxrate","25M","-bufsize","50M",
  "-color_primaries","bt709","-color_trc","bt709","-colorspace","bt709","-c:a","aac","-b:a","320k","-ar","48000","-ac","2","-movflags","+faststart",o+"/clip_v5.mp4"]
 if "--ov" in sys.argv: print("ov",lines); sys.exit()

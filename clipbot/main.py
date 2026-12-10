@@ -124,6 +124,27 @@ def looks_repeated(creator, lang, title):
     return None
 
 
+def narrate(cfg, text, lang, wd):
+    """Frase gancho de David al inicio del clip (contenido propio del canal). Si falla, el clip sale sin ella."""
+    N = cfg.get("narration") or {}
+    key = cfg["keys"].get("elevenlabs_api_key")
+    vid = (cfg.get("shorts") or {}).get("voice_id")
+    if not N.get("enabled") or not text or not key or not vid:
+        return {}
+    try:
+        from .shorts import voice
+        out = os.path.join(wd, "intro.mp3")
+        voice.tts(key, vid, text.strip(), out, lang, N.get("speed", 1.08))
+        dur = media.probe_audio_dur(out)
+        if not 0.8 < dur < float(N.get("max_seconds", 5.5)):
+            log("narración descartada: dura", round(dur, 1), "s")
+            return {}
+        return {"narration": out, "narration_dur": dur}
+    except Exception as e:
+        log("narración falló, el clip sale sin ella:", str(e)[:150])
+        return {}
+
+
 # ---------------------------------------------------------------- producción
 def fetch_source(cfg, cand, wd):
     src = os.path.join(wd, "src.mp4")
@@ -175,6 +196,7 @@ def produce(cfg, cand, lang, wd, translated=False, dry=False):
           "accent": acc["accent"], "title": v["title_" + lang]}
     if acc["subs"]:  # solo si la cuenta los pide en config.yaml
         rc.update(subs=True, lang=src_lang)
+    rc.update(narrate(cfg, v.get("intro_" + lang), lang, wd))
     with open(os.path.join(wd, "cfg.json"), "w", encoding="utf-8") as f:
         json.dump(rc, f, ensure_ascii=False)
     subprocess.run([sys.executable, os.path.join(C.ROOT, "clipbot", "rendk5.py"), os.path.join(wd, "cfg.json")],

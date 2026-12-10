@@ -49,6 +49,12 @@ accounts:
     disclaimer: "Fan page. Not affiliated with Rockstar Games."
 
 # Shorts de tips/trucos/datos de GTA 6 (formato "N cosas"), hechos y publicados solos
+# Narración del canal al inicio de cada clip (voz David de ElevenLabs): hace los clips "contenido propio"
+narration:
+  enabled: true
+  speed: 1.08
+  max_seconds: 5.5
+
 shorts:
   enabled: true
   hours: {es: 12, en: 18}       # hora (Costa Rica) a la que se hace el de cada idioma

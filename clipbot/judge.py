@@ -21,10 +21,14 @@ Decide si el clip merece publicarse y escribe los textos. Reglas:
 - Título = QUIÉN + QUÉ ESTABA HACIENDO + QUÉ PASÓ, en minúscula normal, 1-3 emojis SOLO de esta lista: {emojis}.
   Nunca "X juega GTA 6". Máximo 95 caracteres. Español latino natural / inglés natural de EE. UU.
 - question_*: pregunta corta para el primer comentario que invite a responder.
+- intro_*: frase GANCHO hablada por el narrador del canal al inicio del clip (6 a 14 palabras, 2-4 segundos):
+  pone en contexto y crea intriga SIN contar el final (ej. "Rubius llevaba diez mil dólares encima... y no vio
+  venir esto."). Natural, como un narrador de clips; sin emojis, sin "hola", sin nombrar el canal; los números con letras.
 
 Responde SOLO con JSON:
 {{"score": 0-10, "reason": "máximo 25 palabras", "spoiler": true|false,
- "title_es": "...", "title_en": "...", "question_es": "...", "question_en": "..."}}"""
+ "title_es": "...", "title_en": "...", "question_es": "...", "question_en": "...",
+ "intro_es": "...", "intro_en": "..."}}"""
 
 
 def judge(cfg, frames, transcript, creator, platform, context):
