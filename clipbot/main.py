@@ -374,6 +374,8 @@ def main():
             try:
                 from .shorts import make as shorts_make
                 shorts_make.maybe_run(cfg)  # Short de tips del día (ES y EN), en segundo plano
+                from .shorts import make_long
+                make_long.maybe_run(cfg)  # video largo (días y hora de config), en segundo plano
             except Exception:
                 log("shorts:", traceback.format_exc()[-600:])
             try:
