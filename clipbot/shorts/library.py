@@ -157,20 +157,83 @@ def capture_gameplay(cfg, workdir, max_new=2):
     return made
 
 
+def _box_x_y(cam, W, H, bw, bh):
+    """Esquina/centro donde cabe un recuadro bw x bh sin tocar la cámara del streamer (o None)."""
+    m = 12
+    opts = [((W - bw) // 2, (H - bh) // 2), (W - bw, 0), (0, 0), (W - bw, H - bh), (0, H - bh)]
+    if not cam:
+        return opts[0]
+    x0, y0, w0, h0 = cam
+    for x, y in opts:
+        if x + bw <= x0 - m or x >= x0 + w0 + m or y + bh <= y0 - m or y >= y0 + h0 + m:
+            return x, y
+    return None
+
+
+def capture_gameplay_h(cfg, workdir, max_new=1):
+    """Tomas HORIZONTALES 1920x1080 (para los videos largos): un 72 % del cuadro lejos de la cámara."""
+    os.makedirs(os.path.join(LIB, "gameplay_h"), exist_ok=True)
+    made = 0
+    dirs = [d for d in glob.glob(os.path.join(workdir, "live", "*")) if os.path.isdir(d)]
+    random.shuffle(dirs)
+    for d in dirs:
+        if made >= max_new:
+            break
+        key = os.path.basename(d)
+        with conn() as c:
+            last = c.execute("select max(ts) from footage where id like ?", (f"h-{key}-%",)).fetchone()[0] or 0
+        if time.time() - last < 600:
+            continue
+        segs = [s for s in sorted(glob.glob(d + "/*.ts")) if time.time() - os.path.getmtime(s) > 15][-3:]
+        if not segs:
+            continue
+        seg = random.choice(segs)
+        try:
+            info = media.probe(seg)
+            if info["w"] < 1280:
+                continue
+            W, H = info["w"], info["h"]
+            bw, bh = int(W * 0.72) // 2 * 2, int(H * 0.72) // 2 * 2
+            cam = media.find_facecam(seg, info, samples=6)
+            xy = _box_x_y(cam, W, H, bw, bh)
+            if xy is None:
+                continue
+            out = os.path.join(LIB, "gameplay_h", f"h-{key}-{int(time.time())}.mp4")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "0.5", "-i", seg, "-t", "8", "-an",
+                            "-vf", f"crop={bw}:{bh}:{xy[0]}:{xy[1]},scale=1920:1080:flags=lanczos,fps=30,setsar=1",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", out], check=True, timeout=300)
+            clean, tags, why = _vision(cfg, _frames_b64(out, [0.5, 3.5, 7.0], width=480))
+            if not clean or not tags:
+                os.remove(out)
+                print("toma H descartada", key, why[:80])
+                continue
+            with conn() as c:
+                c.execute("insert into footage values(?,?,?,?,?,?,0,0)",
+                          (os.path.basename(out)[:-4], out, "gameplay_h", json.dumps(tags), _probe_dur(out), time.time()))
+            made += 1
+            print("toma H nueva", key, tags)
+        except Exception as e:
+            print("captura H falló", key, str(e)[:120])
+    prune()
+    return made
+
+
 def prune():
-    """Mantiene la biblioteca de gameplay en un tamaño razonable (borra lo más viejo y más usado)."""
+    """Mantiene la biblioteca de gameplay en un tamaño razonable (borra lo más viejo)."""
     with conn() as c:
-        rows = c.execute("select id, path from footage where source='gameplay' order by ts desc").fetchall()
-        for fid, p in rows[MAX_GAMEPLAY:]:
-            try:
-                os.remove(p)
-            except OSError:
-                pass
-            c.execute("delete from footage where id=?", (fid,))
+        for src, cap in (("gameplay", MAX_GAMEPLAY), ("gameplay_h", MAX_GAMEPLAY)):
+            rows = c.execute("select id, path from footage where source=? order by ts desc", (src,)).fetchall()
+            for fid, p in rows[cap:]:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+                c.execute("delete from footage where id=?", (fid,))
 
 
-def pick(tags, n, exclude=(), gta5=False):
-    """`n` tomas que mejor ilustran `tags` (prefiere gameplay real y lo menos usado)."""
+def pick(tags, n, exclude=(), gta5=False, horizontal=False):
+    """`n` tomas que mejor ilustran `tags` (prefiere gameplay real y lo menos usado).
+    horizontal=True: solo tomas 16:9 (videos largos); si no, solo verticales (Shorts)."""
     want = set(tags)
     with conn() as c:
         rows = c.execute("select id, path, source, tags, dur, uses, last_used from footage").fetchall()
@@ -178,10 +241,12 @@ def pick(tags, n, exclude=(), gta5=False):
     for fid, p, src, tg, dur, uses, last in rows:
         if fid in exclude or not os.path.exists(p) or dur < 1.0:
             continue
-        if gta5 != (src == "gta5"):
+        if horizontal != (src == "gameplay_h"):
+            continue
+        if not horizontal and gta5 != (src == "gta5"):
             continue
         tg = set(json.loads(tg))
-        s = 3 * len(want & tg) + (1.5 if src == "gameplay" else 0) - 0.3 * uses + random.random()
+        s = 3 * len(want & tg) + (1.5 if src.startswith("gameplay") else 0) - 0.3 * uses + random.random()
         if time.time() - (last or 0) < 3 * 86400:
             s -= 2  # no repetir tomas de los últimos días
         scored.append((s, fid, p, dur))
@@ -208,4 +273,6 @@ if __name__ == "__main__":
         index_trailer(cfg)
     if "capture" in sys.argv:
         capture_gameplay(cfg, cfg["workdir"], max_new=4)
+    if "captureh" in sys.argv:
+        capture_gameplay_h(cfg, cfg["workdir"], max_new=4)
     print(stats())

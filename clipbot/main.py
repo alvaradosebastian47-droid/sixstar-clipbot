@@ -291,6 +291,8 @@ def run_once(cfg, dry=False):
             try:  # tomas de gameplay real para los Shorts de tips
                 from .shorts import library
                 library.capture_gameplay(cfg, cfg["workdir"], max_new=1)
+                if (cfg.get("long") or {}).get("capture"):
+                    library.capture_gameplay_h(cfg, cfg["workdir"], max_new=1)  # para los videos largos
             except Exception as e:
                 log("biblioteca:", e)
     for lang in LANGS:
