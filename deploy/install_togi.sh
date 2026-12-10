@@ -13,6 +13,17 @@ command -v deno >/dev/null || [ -x /root/.deno/bin/deno ] || (curl -fsSL https:/
 [ -f assets/fonts/PlayfairDisplay-Variable.ttf ] || curl -fsSL -o assets/fonts/PlayfairDisplay-Variable.ttf \
   "https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf"
 [ -f config.togi.yaml ] || cp config.togi.example.yaml config.togi.yaml
+# usa el mismo bot de Telegram, chat y API key de Anthropic que SIX STAR (config.yaml) si config.togi.yaml está vacío
+.venv/bin/python - <<'PY'
+import yaml, re
+six = (yaml.safe_load(open("config.yaml")) or {}).get("keys", {}) if __import__("os").path.exists("config.yaml") else {}
+txt = open("config.togi.yaml", encoding="utf-8").read()
+for k in ("anthropic_api_key", "telegram_bot_token", "telegram_chat_id"):
+    if six.get(k):
+        txt = re.sub(rf'^(\s*{k}:\s*)""', lambda m: f'{m.group(1)}"{six[k]}"', txt, count=1, flags=re.M)
+open("config.togi.yaml", "w", encoding="utf-8").write(txt)
+print("claves de SIX STAR copiadas:", [k for k in ("anthropic_api_key", "telegram_bot_token", "telegram_chat_id") if six.get(k)])
+PY
 mkdir -p /opt/clipbot/work-togi /opt/clipbot/music_togi   # aquí van los mp3 (no se suben a GitHub)
 cp deploy/clipbot-togi.service /etc/systemd/system/clipbot-togi.service
 systemctl daemon-reload
