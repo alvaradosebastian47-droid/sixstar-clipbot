@@ -8,6 +8,23 @@ import anthropic
 CATEGORIES = ("mindset", "money_story", "funny", "human", "transformation", "debate", "casino", "other")
 TAGS = ("money", "cars", "gym", "travel", "family", "work")
 
+
+class BrainDown(RuntimeError):
+    """El cerebro (API de Claude) no responde: sin saldo, clave mala, límite o caída. El bot no debe gastar
+    candidatos ni seguir en silencio: se avisa por Telegram y se reintenta en la próxima vuelta."""
+
+
+def _create(client, **kw):
+    try:
+        return client.messages.create(**kw)
+    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.RateLimitError,
+            anthropic.APIConnectionError, anthropic.InternalServerError) as e:
+        raise BrainDown(f"{type(e).__name__}: {str(e)[:200]}") from e
+    except anthropic.BadRequestError as e:
+        if "credit" in str(e).lower() or "billing" in str(e).lower():
+            raise BrainDown(f"sin saldo: {str(e)[:200]}") from e
+        raise
+
 PROMPT = """You are the editor of a TOGI (Shane Stoffer) edit page on YouTube Shorts, TikTok and Instagram Reels.
 TOGI is a bodybuilder/vlogger: big money, Vegas, his $5M house, fishing, cars, gym, his best friend Leii.
 I give you 4 frames around the moment viewers replay most, and the timestamped transcript of ~70 s around it.
@@ -55,7 +72,7 @@ def judge(cfg, frames, transcript, context, lo=15, hi=28):
                                                          "data": base64.b64encode(f.read()).decode()}})
     content.append({"type": "text", "text": PROMPT.format(context=context, transcript=transcript[:6000],
                                                           cats=list(CATEGORIES), tags=list(TAGS), lo=lo, hi=hi)})
-    msg = client.messages.create(model=cfg["judge"]["model"], max_tokens=1200,
+    msg = _create(client, model=cfg["judge"]["model"], max_tokens=1200,
                                  messages=[{"role": "user", "content": content}])
     txt = "".join(b.text for b in msg.content if b.type == "text")
     m = re.search(r"\{.*\}", txt, re.S)
@@ -98,7 +115,7 @@ def check_cuts(cfg, frames, allow_casino=False):
                                                          "data": base64.b64encode(f.read()).decode()}})
     rule = " (ALLOWED here: do not remove for gambling)" if allow_casino else ""
     content.append({"type": "text", "text": CUTS_PROMPT.format(n=len(frames), tags=list(TAGS), casino_rule=rule)})
-    msg = client.messages.create(model=cfg["judge"]["model"], max_tokens=800,
+    msg = _create(client, model=cfg["judge"]["model"], max_tokens=800,
                                  messages=[{"role": "user", "content": content}])
     txt = "".join(b.text for b in msg.content if b.type == "text")
     m = re.search(r"\{.*\}", txt, re.S)

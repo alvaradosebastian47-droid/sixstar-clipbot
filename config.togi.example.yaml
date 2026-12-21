@@ -47,7 +47,7 @@ limits:
   instagram: {per_day: 3, min_minutes_between: 180}
 
 judge:
-  model: claude-sonnet-5-5
+  model: claude-haiku-5-5   # ~US$1/mes a 3 clips/día (Sonnet/Opus vaciaron el saldo en SIX STAR)
   min_score: 7
 
 clip:

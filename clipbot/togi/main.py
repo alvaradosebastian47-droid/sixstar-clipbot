@@ -166,6 +166,8 @@ def produce(cfg, cand, wd, dry):
     if use_edit:
         try:
             out = make_edit(cfg, cand, wd, out, ss, to, v, plats, dry)
+        except J.BrainDown:
+            raise
         except Exception:
             log("edit falló, se publica el clip simple:", traceback.format_exc()[-500:])
             out = shutil.copy(out, os.path.join(wd, "clip_togi.mp4"))
@@ -337,6 +339,8 @@ def run_deliver(cfg, dry=False):
         t0 = time.time()
         try:
             res, v = produce(cfg, cand, wd, dry)
+        except J.BrainDown:
+            raise  # no quemar candidatos: se reintenta en la próxima vuelta
         except Exception:
             log(traceback.format_exc()[-900:])
             if not dry:
@@ -423,6 +427,8 @@ def run_once(cfg, dry=False):
             db.event(day, LANG, "probado")
         try:
             res, v = produce(cfg, cand, wd, dry)
+        except J.BrainDown:
+            raise  # no quemar candidatos: se reintenta en la próxima vuelta
         except Exception:
             log(traceback.format_exc()[-900:])
             if not dry:
@@ -500,6 +506,7 @@ def main():
         sys.exit("Falta CLIPBOT_DB (la base de TOGI debe ser distinta a la de SIX STAR)")
     cfg = C.load()
     if a.loop:
+        brain_alert = 0.0
         while True:
             try:
                 maybe_report(cfg)
@@ -507,6 +514,12 @@ def main():
                 log("reporte:", traceback.format_exc()[-600:])
             try:
                 run_once(cfg, a.dry_run)
+            except J.BrainDown as e:
+                log("cerebro caído:", e)
+                if time.time() - brain_alert > 6 * 3600:  # un aviso cada 6 h, no cada vuelta
+                    brain_alert = time.time()
+                    notify.send(cfg, "🧠⚠️ TOGI ClipBot: el cerebro (API de Claude) no responde, no se hacen clips.\n"
+                                     f"{e}\nSi dice 'sin saldo', recarga en console.anthropic.com. Reintenta solo.")
             except Exception:
                 log(traceback.format_exc()[-1500:])
                 notify.send(cfg, "⚠️ TOGI ClipBot error:\n" + traceback.format_exc()[-800:])
