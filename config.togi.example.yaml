@@ -69,6 +69,20 @@ youtube_source:
     - {name: TOGI, url: "https://www.youtube.com/@ShaneStoffer"}
     - {name: TOGIEXTRAS, url: "https://www.youtube.com/@TOGIEXTRAS"}
 
+dropbox_source:                # material oficial de TOGI (link público de la campaña). Si está prendido, reemplaza a YouTube
+  enabled: true
+  url: "https://www.dropbox.com/scl/fo/szt65agmfc2qeitopoekb/ALZGY9zVBr0VYzqn_0ul9PY?rlkey=1sei6j4emz5nwi61ax6nbrjhp&dl=0"
+  folders: ["YouTube Videos", "Featuring TOGI"]   # Streams = casi todo casino/Kick: fuera
+  exclude: []
+  min_mb: 50                  # fuera los TikToks de 10 s
+  max_gb: 40                  # fuera los de 141 GB (se puede, pero cada corte tarda)
+  scan_max_gb: 3              # hasta este tamaño se lee el audio entero para encontrar picos
+  new_videos: 5               # los más nuevos van primero (x2 de prioridad)
+  videos_per_run: 2
+  peaks_per_video: 4
+  refresh_hours: 24
+  max_side: 1440              # se baja reescalado (lado corto 1440): el edit sale a 1440x1440
+
 kick_source:
   enabled: false              # todo lo de Kick es casino: no sirve para TikTok/IG
   channel: togi               # todo lo de Kick es casino -> solo YouTube

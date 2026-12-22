@@ -233,6 +233,8 @@ def broll_for(cfg, tags, wd):
     """Tomas de la biblioteca (`broll:` en config) que comparten tags con lo que dice TOGI, menos usadas primero.
     Cada entrada: {video: ID de YouTube, start: s, tags: [...]} (1-1,5 s desde `start`)."""
     lib = cfg.get("broll") or []
+    if (cfg.get("dropbox_source") or {}).get("enabled"):  # YouTube bloquea al VPS: solo tomas del Dropbox
+        lib = [b for b in lib if str(b.get("video", "")).startswith(("http", "/scl/"))]
     if not lib:
         return []
     want = set(tags)
@@ -270,7 +272,9 @@ CAT_TAGS = {"mindset": "#mindset #mentality", "money_story": "#money #mindset", 
 def texts(cfg, cand, v):
     b = cfg["brand"]
     title = v.get("yt_title") or v["title"]
-    if cand["kind"] == "heatmap":
+    if cand.get("platform") == "dropbox":
+        src = f"Full videos: {cand['credit']}"
+    elif cand["kind"] == "heatmap":
         src = f"Full video: https://youtu.be/{cand['video_id']} ({cand['channel']})"
     else:
         src = "From TOGI's live stream."
@@ -279,6 +283,13 @@ def texts(cfg, cand, v):
     caption = f"{v['title']} {b.get('post_emojis', '')}\n{b.get('social_tag', '@TOGI')} #togi #edit " \
               f"{CAT_TAGS.get(v.get('category'), '#mindset #mentality')}"
     return title, desc, "\n".join(" ".join(ln.split()) for ln in caption.splitlines()).strip()
+
+
+def src_candidates(cfg, used):
+    """Dropbox de TOGI si está prendido (YouTube bloquea al VPS); si no, YouTube."""
+    if (cfg.get("dropbox_source") or {}).get("enabled"):
+        return sources.dropbox_candidates(cfg, used)
+    return sources.youtube_candidates(cfg, used)
 
 
 def delivery_mode(cfg):
@@ -323,7 +334,7 @@ def run_deliver(cfg, dry=False):
         log(f"telegram: {hechos}/{d.get('per_day', 3)} hoy; próximo en {max(0, falta_min):.0f} min")
         return
     used = lambda key: db.is_used(key, LANG)
-    cands = sources.youtube_candidates(cfg, used)
+    cands = src_candidates(cfg, used)
     for c in [c for c in cands if c["kind"] == "ytdone"]:
         if not dry:
             db.mark_used(c["key"], LANG, "togi")
@@ -384,7 +395,7 @@ def run_deliver(cfg, dry=False):
 def _cleanup(cfg):
     for d in os.listdir(cfg["workdir"]):
         p = os.path.join(cfg["workdir"], d)
-        if d != "queue" and os.path.isdir(p) and time.time() - os.path.getmtime(p) > 86400:
+        if d not in ("queue", "dropbox") and os.path.isdir(p) and time.time() - os.path.getmtime(p) > 86400:
             shutil.rmtree(p, ignore_errors=True)
 
 
@@ -406,7 +417,7 @@ def run_once(cfg, dry=False):
         log("cupo del día cubierto:", need)
         return
     used = lambda key: db.is_used(key, LANG)
-    cands = sources.youtube_candidates(cfg, used) + sources.kick_candidates(cfg, used)
+    cands = src_candidates(cfg, used) + sources.kick_candidates(cfg, used)
     for c in [c for c in cands if c["kind"] == "ytdone"]:
         if not dry:
             db.mark_used(c["key"], LANG, "togi")
@@ -470,7 +481,7 @@ def run_once(cfg, dry=False):
     # limpia carpetas de trabajo de más de 1 día (la cola tiene su propia limpieza)
     for d in os.listdir(cfg["workdir"]):
         p = os.path.join(cfg["workdir"], d)
-        if d != "queue" and os.path.isdir(p) and time.time() - os.path.getmtime(p) > 86400:
+        if d not in ("queue", "dropbox") and os.path.isdir(p) and time.time() - os.path.getmtime(p) > 86400:
             shutil.rmtree(p, ignore_errors=True)
 
 

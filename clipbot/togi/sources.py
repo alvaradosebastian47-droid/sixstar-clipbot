@@ -12,10 +12,12 @@ Todos los candidatos tienen la misma forma:
 import json
 import os
 import subprocess
+import time
 
 from datetime import datetime, timezone
 
 from .. import kick
+from . import dropbox as DBX
 
 
 def _ytdlp(cfg):
@@ -126,6 +128,8 @@ def youtube_candidates(cfg, db_used):
 def download_section(cfg, vid, a, b, out):
     """Baja SOLO [a, b] segundos del video a la MÁXIMA calidad (hasta 2160p, más fps y más bitrate primero),
     con cortes exactos. El recorte 1:1/9:16 de una fuente 4K queda mucho más nítido que de 1080p."""
+    if vid.startswith(("http", "/scl/")):  # archivo del Dropbox de TOGI
+        return DBX.download_section(vid, a, b, out, (cfg.get("dropbox_source") or {}).get("max_side", 1440))
     cmd = _ytdlp(cfg) + ["-f", "bv*+ba/b", "-S", "res:2160,fps,vbr,abr", "--merge-output-format", "mkv", "--download-sections", f"*{a:.1f}-{b:.1f}",
                          "--force-keyframes-at-cuts",
                          # al cortar en cuadros exactos yt-dlp recodifica con ffmpeg; sin esto usa crf 23 por defecto
@@ -137,6 +141,81 @@ def download_section(cfg, vid, a, b, out):
     if r.returncode or not os.path.exists(out):
         raise RuntimeError(f"yt-dlp sección {vid}: {r.stderr.strip()[-300:]}")
     return out
+
+
+# ---------------------------------------------------------------- Dropbox
+def _dbx_heat(cfg, f, cache_dir):
+    """Heatmap (de audio o repartido) de un archivo del Dropbox, en caché: leer el audio baja el archivo entero."""
+    dc = cfg["dropbox_source"]
+    import hashlib
+    hp = os.path.join(cache_dir, hashlib.sha1(f["path"].encode()).hexdigest()[:16] + ".json")
+    if os.path.exists(hp):
+        with open(hp, encoding="utf-8") as fh:
+            return json.load(fh)
+    dur = DBX.probe(f["href"])
+    hm, how = None, "spread"
+    if f["bytes"] <= dc.get("scan_max_gb", 3) * 1e9:
+        try:
+            hm, how = DBX.audio_heatmap(f["href"], dur), "audio"
+        except Exception as e:
+            print("dropbox audio:", f["path"], e, flush=True)
+    info = {"duration": dur, "heatmap": hm or DBX.spread_heatmap(dur), "how": how}
+    with open(hp, "w", encoding="utf-8") as fh:
+        json.dump(info, fh)
+    return info
+
+
+def dropbox_candidates(cfg, db_used):
+    """Candidatos del Dropbox de TOGI: momentos con más energía de audio de sus videos (nuevos primero)."""
+    dc = cfg.get("dropbox_source") or {}
+    if not dc.get("enabled"):
+        return []
+    cache_dir = os.path.join(cfg["workdir"], "dropbox")
+    os.makedirs(cache_dir, exist_ok=True)
+    try:
+        files = DBX.catalog(cfg, cache_dir)
+    except Exception as e:
+        print("dropbox lista:", e, flush=True)
+        return []
+    inc = [x.strip("/") + "/" for x in dc.get("folders", ["YouTube Videos", "Featuring TOGI"])]
+    exc = [x.strip("/") + "/" for x in dc.get("exclude", [])]
+    vids = [f for f in files if f["path"].lower().endswith(DBX.VIDEO_EXT)
+            and any(f["path"].startswith(x) for x in inc) and not any(f["path"].startswith(x) for x in exc)
+            and dc.get("min_mb", 50) * 1e6 <= f["bytes"] <= dc.get("max_gb", 40) * 1e9
+            and not db_used(f"dbxdone:{f['path']}")]
+    vids.sort(key=lambda f: -f["ts"])
+    n_new = dc.get("new_videos", 5)
+    new, old = vids[:n_new], vids[n_new:]
+    # el catálogo viejo rota en orden fijo por día (no siempre los mismos)
+    if old:
+        k = int(time.time() // 86400) % len(old)
+        old = old[k:] + old[:k]
+    cands = []
+    for rank, f in enumerate((new + old)[:dc.get("videos_per_run", 2)]):
+        try:
+            info = _dbx_heat(cfg, f, cache_dir)
+        except Exception as e:
+            print("dropbox:", f["path"], e, flush=True)
+            cands.append({"kind": "ytdone", "key": f"dbxdone:{f['path']}"})  # no se puede leer: no insistir
+            continue
+        peaks = heatmap_peaks(info, top=dc.get("peaks_per_video", 4), min_value=0.2)
+        free = [(t, val) for t, val in peaks if not db_used(f"dbx:{f['path']}:{int(t // 60)}")]
+        if not free:
+            cands.append({"kind": "ytdone", "key": f"dbxdone:{f['path']}"})
+            continue
+        name = os.path.splitext(os.path.basename(f["path"]))[0]
+        folder = os.path.dirname(f["path"])
+        for t, val in free:
+            boost = 2.0 if f in new else 1.0
+            cands.append({
+                "kind": "heatmap", "key": f"dbx:{f['path']}:{int(t // 60)}", "platform": "dropbox",
+                "video_id": f["href"], "video_title": name, "peak": t, "heatmap": info["heatmap"],
+                "duration": info["duration"], "channel": "TOGI", "credit": "https://www.youtube.com/@ShaneStoffer",
+                "moment_ts": f["ts"] + t if f["ts"] else None, "score": (0.3 + val) * boost,
+                "context": f"Video de TOGI '{name}' (carpeta '{folder}' del Dropbox oficial). Momento en "
+                           f"{int(t // 60)}:{int(t % 60):02d}" + (" donde el audio sube mucho (gritos, risas o golpe)."
+                           if info["how"] == "audio" else " (punto al azar del video: juzga solo por lo que se dice).")})
+    return cands
 
 
 # ---------------------------------------------------------------- Kick
